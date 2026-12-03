@@ -346,18 +346,14 @@ fn render_dialog_contents(
                 );
             }
             DebugTab::Library => {
-                // Accept .ns4b drag-and-drop directly onto the Settings window; several files
-                // at once are merged into one catalog.
+                // Accept .ns4b / .ns4pbundle (any library type) drag-and-drop directly onto the
+                // Settings window; several files at once are merged into one catalog.
                 let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
                     i.raw
                         .dropped_files
                         .iter()
                         .filter_map(|f| f.path.clone())
-                        .filter(|p| {
-                            p.extension()
-                                .and_then(|e| e.to_str())
-                                .is_some_and(|e| e.eq_ignore_ascii_case("ns4b"))
-                        })
+                        .filter(|p| crate::file_picker::is_library_path(p))
                         .collect()
                 });
                 for path in dropped {
