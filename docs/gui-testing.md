@@ -84,6 +84,8 @@ MIDI input: the bar under the panel also has a "MIDI input" group (port combo bo
 python tools/gui_shots.py [--out DIR] [--scale 2] [--sections organ,synth] [--no-build]
 # One shot by hand; sections: organ piano program synth effects master keybed (default: whole panel)
 nd-matrix-1 --screenshot out.png --screenshot-section synth --screenshot-scale 2
+# The 3D view (docs/specs/panel-3d.md); presets front, side, top
+nd-matrix-1 --view-3d side --screenshot out.png
 ```
 
 `--screenshot-scale N` is physical px per logical panel px. The window opens off-screen without

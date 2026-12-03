@@ -17,6 +17,8 @@ pub struct Stage4PanelState {
     pub use_baked_plate: bool,
     /// Zoom and pan of the baked plate (`baked_zoom.rs`).
     pub baked_zoom: super::baked_zoom::BakedZoom,
+    /// 3D view of the baked panel (`panel3d/`).
+    pub panel_3d: super::panel3d::View3d,
 
     // Master & Controllers (Bay 1)
     pub master_volume: f32,
@@ -126,6 +128,7 @@ impl Default for Stage4PanelState {
             view: Default::default(),
             use_baked_plate: false,
             baked_zoom: Default::default(),
+            panel_3d: Default::default(),
             master_volume: 0.85,
             pitch_stick: 0.0,
             mod_wheel: 0.0,
