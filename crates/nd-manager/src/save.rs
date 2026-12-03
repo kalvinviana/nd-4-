@@ -106,7 +106,8 @@ pub fn preview(
     Ok(out)
 }
 
-/// The sound with `hash`: from the program's own library first, else the sound folder.
+/// The sound with `hash`: from the program's own library first, else the sound folder (the
+/// exact file, else the same sound in another size or version).
 fn find_source(
     lib_id: usize,
     src: &Library,
@@ -128,7 +129,7 @@ fn find_source(
             },
         });
     }
-    let f = folder?.find(kind, hash)?;
+    let (f, _) = folder?.find_close(kind, hash)?;
     let file = f
         .path
         .file_name()

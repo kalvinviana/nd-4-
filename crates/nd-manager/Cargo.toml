@@ -17,6 +17,10 @@ name = "gerenciador-nd"
 path = "src/main.rs"
 required-features = ["app"]
 
+[[bin]]
+name = "relatorio-sons"
+path = "src/bin/relatorio_sons.rs"
+
 [features]
 default = ["app"]
 app = ["dep:eframe", "dep:rfd", "dep:wayland-sys"]

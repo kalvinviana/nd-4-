@@ -7,8 +7,9 @@
 //! The first folder under the root is the sound's category. Only file names and sizes are read
 //! here; a sound is decoded when it is played.
 
-use super::presets::nord_name_hash_matches;
-use std::collections::BTreeMap;
+use super::presets::{nord_name_hash, nord_name_hash_matches};
+use super::sound_names::SoundName;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Deepest folder level scanned below the root (a guard against link loops).
@@ -55,12 +56,27 @@ pub struct FolderSound {
     pub size: u64,
 }
 
+/// How a folder sound was found for a program's hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match {
+    /// The file name is the one the program was made with.
+    Exact,
+    /// The same sound in another size or version (`sound_names`).
+    Close,
+}
+
+/// Rank of a close candidate: same size as the requested spelling, then newer version, then
+/// larger size. Higher wins.
+type Rank = (bool, (u32, u32), Option<usize>);
+
 /// An indexed sound folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SoundFolder {
     pub root: PathBuf,
     /// Every sound, sorted by kind, category, then name.
     pub sounds: Vec<FolderSound>,
+    /// Name hash of every other size / version spelling -> best sound index (`sound_names`).
+    close: HashMap<(SoundKind, u32), (usize, Rank)>,
 }
 
 impl SoundFolder {
@@ -76,10 +92,23 @@ impl SoundFolder {
                 b.stem.to_lowercase(),
             ))
         });
+        let close = close_index(&sounds);
         Ok(Self {
             root: root.to_path_buf(),
             sounds,
+            close,
         })
+    }
+
+    /// Like [`Self::find`], else the same sound in another size or version, the way Nord Sound
+    /// Manager maps missing pianos by name.
+    pub fn find_close(&self, kind: SoundKind, hash: u32) -> Option<(&FolderSound, Match)> {
+        if let Some(s) = self.find(kind, hash) {
+            return Some((s, Match::Exact));
+        }
+        self.close
+            .get(&(kind, hash))
+            .map(|(i, _)| (&self.sounds[*i], Match::Close))
     }
 
     /// The sound of `kind` whose stem hashes to `hash` (a program's piano `name_hash` or synth
@@ -106,6 +135,29 @@ impl SoundFolder {
             .filter(|s| s.kind == kind)
             .fold((0, 0), |(n, b), s| (n + 1, b + s.size))
     }
+}
+
+fn close_index(sounds: &[FolderSound]) -> HashMap<(SoundKind, u32), (usize, Rank)> {
+    let mut out: HashMap<(SoundKind, u32), (usize, Rank)> = HashMap::new();
+    for (i, s) in sounds.iter().enumerate() {
+        let name = SoundName::parse(&s.stem);
+        let Some(version) = name.version else {
+            continue;
+        };
+        for (spelling, size) in name.variants(s.kind == SoundKind::Piano) {
+            let rank = (size == name.size, version, name.size_rank());
+            for h in [
+                nord_name_hash(&spelling),
+                nord_name_hash(&spelling.to_ascii_uppercase()),
+            ] {
+                let slot = out.entry((s.kind, h)).or_insert((i, rank));
+                if rank > slot.1 {
+                    *slot = (i, rank);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<FolderSound>) {
@@ -217,6 +269,55 @@ mod tests {
             .is_none());
         assert!(f.find(SoundKind::Piano, 0).is_none());
         assert!(f.find(SoundKind::Piano, nord_name_hash("Nope")).is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_program_made_with_another_size_or_version_finds_the_closest_file() {
+        let root = std::env::temp_dir().join(format!("ns4-sf-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for rel in [
+            "Electric/EP1 Deep Timbre Lrg 6.1.npno",
+            "Electric/EP1 Deep Timbre XL 6.2.npno",
+            "Electric/EP1 Deep Timbre Sml 6.3.npno",
+            "Strings/Cello Ens 4.2.nsmp4",
+        ] {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        let f = SoundFolder::scan(&root).unwrap();
+        let get = |kind, name: &str| {
+            f.find_close(kind, nord_name_hash(name))
+                .map(|(s, m)| (s.stem.clone(), m))
+        };
+        // Exact file wins.
+        assert_eq!(
+            get(SoundKind::Piano, "EP1 Deep Timbre XL 6.2"),
+            Some(("EP1 Deep Timbre XL 6.2".into(), Match::Exact))
+        );
+        // Asked Lrg 6.0: same size (Lrg 6.1) before newer versions of other sizes.
+        assert_eq!(
+            get(SoundKind::Piano, "EP1 Deep Timbre Lrg 6.0"),
+            Some(("EP1 Deep Timbre Lrg 6.1".into(), Match::Close))
+        );
+        // Asked Med 5.3 (no Med here): the newest version wins.
+        assert_eq!(
+            get(SoundKind::Piano, "EP1 Deep Timbre Med 5.3"),
+            Some(("EP1 Deep Timbre Sml 6.3".into(), Match::Close))
+        );
+        // Upper-case program hashes too; samples by version only.
+        assert_eq!(
+            get(SoundKind::Sample, "CELLO ENS 4.1"),
+            Some(("Cello Ens 4.2".into(), Match::Close))
+        );
+        assert_eq!(get(SoundKind::Sample, "Cello Ens Lrg 4.1"), None);
+        assert_eq!(get(SoundKind::Piano, "EP2 Ideal Timbre Lrg 6.1"), None);
+        assert_eq!(
+            get(SoundKind::Sample, "EP1 Deep Timbre Lrg 6.0"),
+            None,
+            "kinds stay apart"
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 

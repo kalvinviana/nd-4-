@@ -83,7 +83,8 @@ impl BackupLibraryState {
         }
     }
 
-    /// Folder files for the sounds of `prog` that `refs` (the open banks) did not resolve.
+    /// Folder files for the sounds of `prog` that `refs` (the open banks) did not resolve: the
+    /// exact file, else the same sound in another size or version (`SoundFolder::find_close`).
     pub fn folder_refs(&self, prog: &ProgramDecoded, refs: &ProgramSoundRefs) -> FolderRefs {
         let Some(folder) = &self.sound_folder else {
             return FolderRefs::default();
@@ -92,7 +93,7 @@ impl BackupLibraryState {
             if bank.is_some() {
                 None
             } else {
-                folder.find(kind, hash).map(|s| s.path.clone())
+                folder.find_close(kind, hash).map(|(s, _)| s.path.clone())
             }
         };
         let layers = [
@@ -270,6 +271,18 @@ mod tests {
         );
         assert!(filled.synth_b.unwrap().ends_with("Cello 4.1.nsmp4"));
         assert_eq!(filled.piano_b, None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_program_made_with_another_version_of_the_piano_still_finds_it() {
+        let root = folder("close");
+        let mut lib = BackupLibraryState::new();
+        lib.set_sound_folder(&root).unwrap();
+        let mut p = ProgramDecoded::default();
+        p.piano.layer_a.name_hash = nord_name_hash("Royal Grand Lrg 5.3");
+        let fr = lib.folder_refs(&p, &ProgramSoundRefs::default());
+        assert!(fr.piano_a.unwrap().ends_with("Royal Grand 6.0.npno"));
         std::fs::remove_dir_all(&root).ok();
     }
 

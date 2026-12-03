@@ -231,3 +231,22 @@ fn a_backup_that_does_not_fit_the_instrument_is_refused_before_reading_sounds() 
     assert!(!dir.join("out.ns4b").exists());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_program_made_with_another_version_takes_the_closest_folder_sound() {
+    let root = std::env::temp_dir().join(format!("ndm-close-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Pads")).unwrap();
+    std::fs::write(root.join("Pads/Pad Q 4.2.nsmp4"), b"pad-q").unwrap();
+    let folder = SoundFolder::scan(&root).unwrap();
+    let p = program(2, 0, None, Some("Pad Q 4.1"));
+    let src = crate::library::Library::from_bytes("src", archive(&[("Program/Bank C/P.ns4p", &p)]))
+        .unwrap();
+    let libs = vec![base(), src];
+    let mut plan = Plan::new(0, &libs[0]);
+    plan.place((2, 0), 1, "Program/Bank C/P.ns4p", "P");
+    let pv = preview(&plan, &libs, Some(&folder)).unwrap();
+    assert_eq!(pv.missing, 0);
+    assert_eq!(pv.auto[0].dest, "Samp Lib/Pads/Pad Q 4.2.nsmp4");
+    std::fs::remove_dir_all(&root).ok();
+}

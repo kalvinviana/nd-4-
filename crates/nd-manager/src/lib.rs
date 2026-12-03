@@ -9,6 +9,7 @@
 pub mod bundle;
 pub mod library;
 pub mod plan;
+pub mod report;
 pub mod save;
 pub mod sounds;
 
