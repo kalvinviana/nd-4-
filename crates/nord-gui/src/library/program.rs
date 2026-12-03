@@ -97,6 +97,10 @@ impl BackupLibraryState {
                     prog.name = stem.to_string();
                 }
                 panel.apply_program(&prog);
+                // A pack program shows its pack-bank place (`I:11`), not the one in its header.
+                if let Some(label) = self.pack_label_of(entry_name) {
+                    panel.prog_id = label;
+                }
                 self.loaded_slot = self.slot_of(entry_name);
                 audio.send_command(AudioCommand::LoadProgram(Box::new(prog)));
 

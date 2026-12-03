@@ -91,6 +91,19 @@ impl ProgLoc {
         (bank < active_banks() && page < PAGES && slot < 8).then_some(Self { bank, page, slot })
     }
 
+    /// Parses `A:11`..`Z:88` whatever banks are open (a start-up slot is read before the pack
+    /// banks exist); `None` when malformed.
+    pub fn parse_any(s: &str) -> Option<Self> {
+        let b = s.as_bytes();
+        if b.len() != 4 || b[1] != b':' {
+            return None;
+        }
+        let bank = b[0].checked_sub(b'A')?;
+        let page = b[2].checked_sub(b'1')?;
+        let slot = b[3].checked_sub(b'1')?;
+        (bank < MAX_BANKS && page < PAGES && slot < 8).then_some(Self { bank, page, slot })
+    }
+
     /// Move by `delta` programs (wraps over all banks).
     pub fn step(self, delta: i32) -> Self {
         let i = (i32::from(self.index()) + delta).rem_euclid(i32::from(active_total()));
@@ -327,6 +340,9 @@ mod tests {
         assert_eq!(ProgLoc::from_index(active_total() - 1).label(), "Z:88");
         set_active_banks(0);
         assert_eq!(active_banks(), BANKS);
+        assert_eq!(ProgLoc::parse_any("I:11").unwrap().label(), "I:11");
+        assert_eq!(ProgLoc::parse_any("[:11"), None);
+        assert_eq!(ProgLoc::parse_any("A:19"), None);
     }
 
     #[test]

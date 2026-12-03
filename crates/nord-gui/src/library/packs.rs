@@ -39,6 +39,18 @@ impl BackupLibraryState {
         BANKS + self.pack_banks.iter().map(|p| p.banks).sum::<u8>()
     }
 
+    /// `"I:11"`-style place of a program shown in a pack bank (`None` for `A`..`H` programs).
+    pub fn pack_label_of(&self, entry: &str) -> Option<String> {
+        let first = u16::from(BANKS) * PER_BANK;
+        self.program_slots
+            .iter()
+            .find(|(i, k)| *i >= first && k == entry)
+            .map(|(i, _)| {
+                let bank = (b'A' + (i / PER_BANK) as u8) as char;
+                format!("{bank}:{}{}", (i % PER_BANK) / 8 + 1, i % 8 + 1)
+            })
+    }
+
     /// The bundles shown as banks.
     pub fn pack_banks(&self) -> &[PackBank] {
         &self.pack_banks
@@ -257,6 +269,18 @@ mod tests {
         assert_eq!(panel.program_ui.browse.label(), "I:11");
         panel.program_ui.program_button(1);
         assert_eq!(panel.program_ui.loc.label(), "I:11");
+        // The display shows the pack place once the program loads, not its header's G:11.
+        let key = lib
+            .program_slots
+            .iter()
+            .find(|(i, _)| *i == 8 * 64)
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(lib.pack_label_of(&key).as_deref(), Some("I:11"));
+        assert_eq!(lib.pack_label_of("Program/Bank A/Grand Lady.ns4p"), None);
+        lib.load_program_entry(&key, &mut panel, &audio);
+        assert_eq!(panel.prog_id, "I:11");
         assert_eq!(panel.program_ui.title, "Dusty");
         let reqs = panel.program_ui.take_requests();
         assert!(
