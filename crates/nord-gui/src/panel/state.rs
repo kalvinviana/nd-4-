@@ -59,6 +59,8 @@ pub struct Stage4PanelState {
     // Program / Morph Section (Bay 4)
     pub prog_id: String,
     pub prog_title: String,
+    /// Bundle name when the program comes from a pack bank (`I`, `J`...), shown on the OLED.
+    pub prog_pack: Option<String>,
     pub morph_wheel_active: bool,
     pub morph_at_active: bool,
     pub morph_ctrl_active: bool,
@@ -164,6 +166,7 @@ impl Default for Stage4PanelState {
 
             prog_id: "A:11".to_string(),
             prog_title: crate::branding::DEFAULT_PROGRAM_TITLE.to_string(),
+            prog_pack: None,
             morph_wheel_active: false,
             morph_at_active: false,
             morph_ctrl_active: false,

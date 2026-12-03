@@ -2802,6 +2802,7 @@ dependencies = [
  "egui",
  "image",
  "midir 0.10.4",
+ "nd-manager",
  "nord-core",
  "nord-panel",
  "rfd",

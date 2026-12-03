@@ -33,6 +33,20 @@ struct CliArgs {
     firmware: nord_core::render_opts::FirmwareOptions,
     /// `--view-3d [front|side|top]`: open in the 3D view (`panel/panel3d/`).
     view_3d: Option<nord_gui::panel::panel3d::camera::Preset>,
+    /// `--screen tocar|bancos|teclado|relatorio`: open on this screen of the single window.
+    screen: Option<nord_gui::shell::Screen>,
+}
+
+/// Screen name of `--screen` (Portuguese names as on the bar, accents optional).
+fn parse_screen(s: &str) -> Option<nord_gui::shell::Screen> {
+    use nord_gui::shell::Screen;
+    match s.to_lowercase().as_str() {
+        "tocar" | "play" => Some(Screen::Play),
+        "bancos" | "banks" => Some(Screen::Banks),
+        "teclado" | "keyboard" => Some(Screen::Keyboard),
+        "relatorio" | "relatório" | "report" => Some(Screen::Report),
+        _ => None,
+    }
 }
 
 fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> CliArgs {
@@ -58,6 +72,8 @@ fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> CliArgs {
                     parsed.initial_program = Some(PathBuf::from(path));
                 }
             }
+        } else if arg == "--screen" {
+            parsed.screen = iter.next().as_deref().and_then(parse_screen);
         } else if arg == "--view-3d" {
             use nord_gui::panel::panel3d::camera::Preset;
             parsed.view_3d = Some(Preset::Front);
@@ -98,6 +114,8 @@ const SCREENSHOT_TIMEOUT_S: u64 = 20;
 
 struct Stage4App {
     state: Stage4PanelState,
+    /// Screen pills and the manager screens of the single window.
+    shell: nord_gui::shell::Shell,
     library: BackupLibraryState,
     audio_handle: nord_gui::audio::AudioHandle,
     active_keys: Arc<[AtomicBool; 128]>,
@@ -203,6 +221,7 @@ impl Stage4App {
 
         let mut app = Self {
             state,
+            shell: nord_gui::shell::Shell::on(cli.screen.unwrap_or_default()),
             library: BackupLibraryState::new(),
             audio_handle,
             active_keys,
@@ -399,6 +418,9 @@ impl eframe::App for Stage4App {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for file in dropped {
             if let Some(path) = &file.path {
+                if self.shell.take_dropped(path) {
+                    continue;
+                }
                 let ext = path
                     .extension()
                     .and_then(|s| s.to_str())
@@ -500,6 +522,8 @@ impl eframe::App for Stage4App {
                                     )
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 };
+                                self.shell.bar_pills(ui, nord_gui::text_scale::px(9.0));
+                                ui.add_space(nord_gui::text_scale::px(6.0));
                                 if hw_pill(ui, "OPEN .NS4B").clicked() {
                                     self.debug_dialog
                                         .open_tab(nord_gui::debug_dialog::DebugTab::Library);
@@ -521,12 +545,14 @@ impl eframe::App for Stage4App {
                                     self.debug_dialog
                                         .open_tab(nord_gui::debug_dialog::DebugTab::Guide);
                                 }
-                                nord_gui::panel::panel3d::bar_controls(
-                                    ui,
-                                    &mut self.state.panel_3d,
-                                    hw_pill,
-                                );
-                                if !self.state.panel_3d.on {
+                                if !self.shell.in_manager() {
+                                    nord_gui::panel::panel3d::bar_controls(
+                                        ui,
+                                        &mut self.state.panel_3d,
+                                        hw_pill,
+                                    );
+                                }
+                                if !self.state.panel_3d.on && !self.shell.in_manager() {
                                     nord_gui::panel::baked_zoom::bar_controls(
                                         ui,
                                         &mut self.state.baked_zoom,
@@ -652,11 +678,22 @@ impl eframe::App for Stage4App {
         } else {
             nord_gui::style::CHASSIS_BASE
         };
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(bg_fill))
-            .show(ctx, |ui| {
-                render_stage4_panel(ui, &mut self.state, &self.audio_handle);
-            });
+        if self.shell.in_manager() {
+            // The 3D pointer mapping must not move clicks on the manager screens.
+            nord_gui::panel::panel3d::forget(ctx);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(nord_gui::shell::PAGE_FILL))
+                .show(ctx, |ui| {
+                    let open = self.library.bank_paths();
+                    self.shell.show(ui, &open);
+                });
+        } else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(bg_fill))
+                .show(ctx, |ui| {
+                    render_stage4_panel(ui, &mut self.state, &self.audio_handle);
+                });
+        }
 
         // Borderless window resize handles (right edge, bottom edge, bottom-right corner)
         if self.shot.is_none() {
@@ -1104,6 +1141,10 @@ mod tests {
         let v = parse_cli_args(["x", "--view-3d", "side", "a.ns4b"].map(String::from));
         assert_eq!(v.view_3d, Some(Preset::Side));
         assert_eq!(v.initial_backups, vec![PathBuf::from("a.ns4b")]);
+        let sc = parse_cli_args(["x", "--screen", "Relatório"].map(String::from));
+        assert_eq!(sc.screen, Some(nord_gui::shell::Screen::Report));
+        assert_eq!(parse_screen("bancos"), Some(nord_gui::shell::Screen::Banks));
+        assert_eq!(parse_screen("x"), None);
         let plain = parse_cli_args(["x", "--view-3d", "a.ns4b"].map(String::from));
         assert_eq!(plain.view_3d, Some(Preset::Front));
         assert_eq!(plain.initial_backups, vec![PathBuf::from("a.ns4b")]);

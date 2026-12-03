@@ -756,7 +756,10 @@ pub fn render_baked_panel(ui: &mut Ui, state: &mut Stage4PanelState, audio_handl
         };
         let mut oled_text = super::bay_program::oled::compose(&state.program_ui, &summary);
         if !state.prog_id.is_empty() && oled_text.bar.is_none() {
-            oled_text.big = state.prog_id.clone();
+            oled_text.big = super::bay_program::oled::title_with_pack(
+                &state.prog_id,
+                state.prog_pack.as_deref(),
+            );
         }
         if !state.prog_title.is_empty() && oled_text.bar.is_none() {
             oled_text.sub = state.prog_title.clone();

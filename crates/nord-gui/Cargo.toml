@@ -21,7 +21,7 @@ required-features = ["app"]
 # `app` pulls the native window, audio output and MIDI input. The DAW plugin editor depends on
 # this crate with `default-features = false` to reuse the panel without cpal/midir/eframe.
 default = ["app"]
-app = ["dep:eframe", "dep:cpal", "dep:midir", "picker"]
+app = ["dep:eframe", "dep:cpal", "dep:midir", "picker", "dep:nd-manager"]
 # Native file dialogs (`rfd`), run on a worker thread so a DAW host's UI thread never blocks.
 picker = ["dep:rfd", "dep:wayland-sys"]
 
@@ -38,6 +38,8 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 [dependencies]
 nord-core = { path = "../nord-core" }
 nord-panel = { path = "../nord-panel" }
+# The manager screens of the single window (BANCOS / TECLADO / RELATÓRIO), `src/shell.rs`.
+nd-manager = { path = "../nd-manager", optional = true }
 egui = "0.31"
 eframe = { optional = true, version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 cpal = { version = "0.15", optional = true }
