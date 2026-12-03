@@ -18,15 +18,18 @@ pub enum Screen {
     Keyboard,
     /// Sound report and identical copies.
     Report,
+    /// Audio interface, MIDI, libraries, engine, display (`settings/`).
+    Settings,
 }
 
 impl Screen {
     /// All screens, in bar order.
-    pub const ALL: [Screen; 4] = [
+    pub const ALL: [Screen; 5] = [
         Screen::Play,
         Screen::Banks,
         Screen::Keyboard,
         Screen::Report,
+        Screen::Settings,
     ];
 
     /// Bar label.
@@ -36,6 +39,7 @@ impl Screen {
             Screen::Banks => "BANCOS",
             Screen::Keyboard => "TECLADO",
             Screen::Report => "RELATÓRIO",
+            Screen::Settings => "CONFIGURAÇÕES",
         }
     }
 
@@ -46,6 +50,7 @@ impl Screen {
             Screen::Banks => "Organizar os bancos e salvar um backup para o teclado",
             Screen::Keyboard => "Os sons que vão para o teclado e a memória dele",
             Screen::Report => "Relatório da pasta de sons e cópias repetidas",
+            Screen::Settings => "Placa de som, MIDI, bibliotecas, motor de som e tela",
         }
     }
 
@@ -56,6 +61,7 @@ impl Screen {
             Screen::Banks => Some(Page::Programs),
             Screen::Keyboard => Some(Page::Sounds),
             Screen::Report => Some(Page::Report),
+            Screen::Settings => None,
         }
     }
 }
@@ -121,7 +127,7 @@ impl Shell {
     /// Give dropped files to the manager while one of its screens is shown. Returns `false` on
     /// the panel screen, where the emulator opens them itself.
     pub fn take_dropped(&mut self, path: &Path) -> bool {
-        if !self.in_manager() {
+        if self.screen.page().is_none() {
             return false;
         }
         self.manager().open_path(path);
@@ -162,8 +168,9 @@ mod tests {
     fn screens_have_labels_and_pages() {
         assert_eq!(
             Screen::ALL.map(Screen::label),
-            ["TOCAR", "BANCOS", "TECLADO", "RELATÓRIO"]
+            ["TOCAR", "BANCOS", "TECLADO", "RELATÓRIO", "CONFIGURAÇÕES"]
         );
+        assert_eq!(Screen::Settings.page(), None);
         assert_eq!(Screen::Play.page(), None);
         assert_eq!(Screen::Banks.page(), Some(Page::Programs));
         assert_eq!(Screen::Keyboard.page(), Some(Page::Sounds));
@@ -176,6 +183,8 @@ mod tests {
         let mut sh = Shell::on(Screen::Play);
         assert!(!sh.take_dropped(Path::new("a.ns4b")));
         assert!(sh.manager.is_none());
+        sh.screen = Screen::Settings;
+        assert!(!sh.take_dropped(Path::new("a.ns4b")));
         sh.screen = Screen::Banks;
         assert!(sh.take_dropped(Path::new("nao-existe.ns4b")));
         assert!(sh.manager.is_some());

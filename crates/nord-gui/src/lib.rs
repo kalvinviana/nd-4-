@@ -16,6 +16,8 @@ pub mod os_update_panel;
 pub mod panel;
 pub mod screenshot;
 #[cfg(feature = "app")]
+pub mod settings;
+#[cfg(feature = "app")]
 pub mod shell;
 pub mod style;
 pub mod telemetry;

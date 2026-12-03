@@ -1,0 +1,39 @@
+# Windows build of nd-matrix-1 with the ASIO driver (docs/specs/settings.md section 4).
+#
+# Manual only. The ASIO SDK is Steinberg's: cpal's asio-sys downloads it during the build. It is
+# dual licensed (Steinberg's free proprietary agreement, or GPLv3). This project is not GPLv3, so
+# before an ASIO build is shared with anyone (a public artifact is shared), the person who
+# distributes it signs Steinberg's free ASIO SDK licence agreement. Building it for your own use is
+# not distribution. Not legal advice (docs/LEGAL.md).
+name: Windows ASIO build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # asio-sys generates its bindings with bindgen, which needs libclang (LLVM is installed on
+      # the windows-latest image) and the MSVC environment that the runner provides.
+      - name: Build with the ASIO driver
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: cargo build --release --locked -p nord-gui --bin nd-matrix-1 --features cpal/asio
+
+      - name: Upload (kept one day)
+        uses: actions/upload-artifact@v7
+        with:
+          name: nd-matrix-1-asio-windows
+          path: target/release/nd-matrix-1.exe
+          retention-days: 1

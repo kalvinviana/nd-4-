@@ -56,7 +56,7 @@ inside any `egui::Ui` (`show(ui, page)`, panels with `show_inside`). Two front e
 | Front end | Pages |
 |---|---|
 | `gerenciador-nd` | its own switch: Programas, Sons do teclado, Relatório |
-| `nd-matrix-1` bar pills | `TOCAR` (the panel, 2D or 3D, with sound), `BANCOS` (Programas), `TECLADO` (Sons do teclado), `RELATÓRIO` (Relatório) |
+| `nd-matrix-1` bar pills | `TOCAR` (the panel, 2D or 3D, with sound), `BANCOS` (Programas), `TECLADO` (Sons do teclado), `RELATÓRIO` (Relatório); `CONFIGURAÇÕES` is the settings screen ([settings.md](settings.md)) |
 
 In `nd-matrix-1` the manager is created on the first manager screen and opens the backups the
 emulator plays from (`BackupLibraryState::bank_paths`). Files dropped on a manager screen open in
