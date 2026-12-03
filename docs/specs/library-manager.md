@@ -31,6 +31,19 @@ Chosen programs (any library) are written as a `.ns4pbundle`: programs at `A:11,
 
 `cargo test -p nd-manager`: in-memory backup and bundle fixtures (`library.rs` `fixtures`) cover listing and sound resolution, every plan operation, the save edits (sound copy, re-headed slot, valid checksum, rename / clear), a save to disk that reopens with the placed program and its sounds, and the bundle layout and manifest.
 
+## 5a. Sound folder and instrument memory (both front ends)
+
+The user's own collection of loose `.npno` / `.nsmp4` files is indexed by `nord_core::cbin::sound_folder` (`SoundFolder::scan`: recursive, depth <= 8, category = first folder below the root, lookup by the stem name hash with the archive rule `nord_name_hash_matches`). The chosen folder is stored once in `config.json` as `sound_folder` (`user_config::saved_sound_folder`) and read by both programs.
+
+| Front end | Use of the folder |
+|---|---|
+| Emulator (`nord-gui/src/library/sound_folder.rs`) | "Sound folder (N)" tab in the library drawer, listed by category; clicking loads into Piano A/B or Synth A/B/C. When a program names a piano or sample no open bank holds, the folder file is loaded instead (`folder_refs`, `FolderRefs::fill`), so `Piano not found` / `Sample not found` is raised only when the folder lacks it too. No memory limit applies. |
+| Manager (`sounds.rs`, `sounds_ui.rs`, `save::preview`) | "Sons do teclado" tab: what the saved backup will hold (kept base sounds, sounds added from the folder, sounds copied automatically for placed programs, first from the program's own library, else from the folder) against the instrument memory, and the folder to add from. Folder sounds are written as `Piano/<category>/<file>` / `Samp Lib/<category>/<file>`. `save` refuses a backup over either memory before reading any sound data. |
+
+Instrument memory (`sounds.rs`): pianos `PIANO_MEMORY` = 2 GiB, samples `SAMPLE_MEMORY` = 1 GiB. The 2 GB / 1 GB figures are the Nord Stage 4 spec sheet; ASSUMED: binary units and file size = memory used (confirm against the memory Nord Sound Manager shows).
+
+After a save the base file is unchanged, so the changes stay pending against it and a second save writes them all again.
+
 ## 6. Not done
 
 Programs of other instruments (`.ns3f`, `.np4p`, `.nw2p`, ...) are not converted; Sample Library 3 (`.nsmp3`) is not converted. Both need their formats decoded first.

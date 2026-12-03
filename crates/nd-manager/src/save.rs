@@ -1,14 +1,18 @@
 //! Writes the plan into a new backup: the base backup is copied entry by entry and only the
-//! changed programs, plus the pianos and samples they need, are written
-//! (`nord_core::cbin::rewrite_backup_file`, `docs/specs/cbin-and-presets.md` section 5.5).
+//! changed programs, the sounds the user added or removed, and the pianos and samples placed
+//! programs need are written (`nord_core::cbin::rewrite_backup_file`,
+//! `docs/specs/cbin-and-presets.md` section 5.5). A backup that would not fit the instrument's
+//! memory (`sounds.rs`) is refused.
 
 use crate::library::{Library, SoundHashes};
 use crate::plan::Plan;
+use crate::sounds::{self, file_size, folder_dest, Usage};
 use nord_core::cbin::{
-    rewrite_backup_file, store_edits, CbinFile, EntryEdit, ProgramPut, SlotIndex,
+    rewrite_backup_file, store_edits, CbinFile, EntryEdit, ProgramPut, SlotIndex, SoundFolder,
+    SoundKind,
 };
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Folder for an imported piano whose bundle path is not under `Piano/`.
 /// ASSUMED: the instrument finds pianos by the name hash of the file stem, not by folder
@@ -17,36 +21,155 @@ pub const IMPORTED_PIANO_DIR: &str = "Piano/Imported/";
 /// Folder for an imported sample whose bundle path is not under `Samp Lib/` (same ASSUMED).
 pub const IMPORTED_SAMPLE_DIR: &str = "Samp Lib/Imported/";
 
-/// What a save will do (shown before writing and reported after).
+/// Where an automatically copied sound comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SoundSource {
+    /// Entry of an open library.
+    Lib { lib: usize, entry: String },
+    /// File of the sound folder.
+    File(PathBuf),
+}
+
+/// A sound copied because a placed program uses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoSound {
+    pub dest: String,
+    pub size: u64,
+    pub source: SoundSource,
+}
+
+/// What a save will write, computed without reading any sound data.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preview {
+    pub auto: Vec<AutoSound>,
+    /// Sounds a placed program uses that no open library and not the folder holds.
+    pub missing: usize,
+    pub usage: Usage,
+}
+
+/// What a save did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaveSummary {
     /// Programs written (placed, moved or renamed).
     pub programs: usize,
     /// Slots emptied.
     pub cleared: usize,
-    /// Pianos and samples copied in from other libraries.
+    /// Pianos and samples copied in (for programs, or added by the user).
     pub sounds_added: Vec<String>,
-    /// Bytes of those copied sounds.
+    /// Pianos and samples left out of the base.
+    pub sounds_removed: usize,
+    /// Bytes of the copied sounds.
     pub sound_bytes: u64,
-    /// Sounds a placed program uses that no open library holds (the program plays without them).
+    /// Sounds a placed program uses that nothing open holds (the program plays without them).
     pub sounds_missing: usize,
+    /// Memory used on the instrument by the saved backup.
+    pub usage: Usage,
+}
+
+/// The automatic sound copies and the memory use of `plan` (program headers are read, no
+/// sound data).
+pub fn preview(
+    plan: &Plan,
+    libs: &[Library],
+    folder: Option<&SoundFolder>,
+) -> Result<Preview, String> {
+    let base = libs.get(plan.base).ok_or("backup base não está aberto")?;
+    let mut out = Preview::default();
+    let mut taken: HashSet<String> = HashSet::new();
+    for (_, slot) in plan.changes() {
+        let Some(slot) = slot else { continue };
+        if slot.lib == plan.base {
+            continue;
+        }
+        let src = libs.get(slot.lib).ok_or("biblioteca fechada")?;
+        let h = SoundHashes::of_bytes(&src.read(&slot.entry)?);
+        let wanted = h
+            .pianos
+            .iter()
+            .map(|&x| (SoundKind::Piano, x))
+            .chain(h.samples.iter().map(|&x| (SoundKind::Sample, x)));
+        for (kind, hash) in wanted {
+            if on_instrument(plan, base, kind, hash) {
+                continue;
+            }
+            let Some(auto) = find_source(slot.lib, src, folder, kind, hash) else {
+                out.missing += 1;
+                continue;
+            };
+            if taken.insert(auto.dest.clone()) {
+                out.auto.push(auto);
+            }
+        }
+    }
+    let sizes: Vec<(String, u64)> = out.auto.iter().map(|a| (a.dest.clone(), a.size)).collect();
+    out.usage = sounds::usage(base, &plan.sounds, &file_size, &sizes);
+    Ok(out)
+}
+
+/// The sound with `hash`: from the program's own library first, else the sound folder.
+fn find_source(
+    lib_id: usize,
+    src: &Library,
+    folder: Option<&SoundFolder>,
+    kind: SoundKind,
+    hash: u32,
+) -> Option<AutoSound> {
+    let (found, fallback) = match kind {
+        SoundKind::Piano => (src.piano_entry(hash), IMPORTED_PIANO_DIR),
+        SoundKind::Sample => (src.sample_entry(hash), IMPORTED_SAMPLE_DIR),
+    };
+    if let Some(entry) = found {
+        return Some(AutoSound {
+            dest: dest_path(entry, fallback),
+            size: src.entry_size(entry),
+            source: SoundSource::Lib {
+                lib: lib_id,
+                entry: entry.to_string(),
+            },
+        });
+    }
+    let f = folder?.find(kind, hash)?;
+    let file = f
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sound");
+    Some(AutoSound {
+        dest: folder_dest(kind, &f.category, file),
+        size: f.size,
+        source: SoundSource::File(f.path.clone()),
+    })
+}
+
+/// `true` when a sound with this hash stays on the instrument: kept from the base or added.
+fn on_instrument(plan: &Plan, base: &Library, kind: SoundKind, hash: u32) -> bool {
+    let in_base = match kind {
+        SoundKind::Piano => base.piano_entry(hash),
+        SoundKind::Sample => base.sample_entry(hash),
+    }
+    .is_some_and(|e| !plan.sounds.removed.contains(e));
+    in_base
+        || plan.sounds.added.keys().any(|k| {
+            sounds::kind_of_entry(k) == Some(kind)
+                && nord_core::cbin::nord_name_hash_matches(&crate::library::stem(k), hash)
+        })
 }
 
 /// Archive edits for `plan` over its base library `libs[plan.base]`.
-pub fn edits(plan: &Plan, libs: &[Library]) -> Result<(Vec<EntryEdit>, SaveSummary), String> {
+pub fn edits(
+    plan: &Plan,
+    libs: &[Library],
+    folder: Option<&SoundFolder>,
+) -> Result<(Vec<EntryEdit>, SaveSummary), String> {
     let base = libs.get(plan.base).ok_or("backup base não está aberto")?;
-    let index = slot_index(base);
-    let mut summary = SaveSummary::default();
+    let pv = preview(plan, libs, folder)?;
+    let mut summary = SaveSummary {
+        sounds_missing: pv.missing,
+        usage: pv.usage,
+        ..Default::default()
+    };
     let mut puts = Vec::new();
     let mut cleared = Vec::new();
-    let mut sound_edits = Vec::new();
-    let mut have: HashSet<String> = base
-        .archive
-        .entries()
-        .iter()
-        .map(|e| e.name.clone())
-        .collect();
-
     for ((bank, loc), slot) in plan.changes() {
         let Some(slot) = slot else {
             cleared.push((bank, loc));
@@ -63,59 +186,37 @@ pub fn edits(plan: &Plan, libs: &[Library]) -> Result<(Vec<EntryEdit>, SaveSumma
                 .map_err(|e| format!("{}: {e}", slot.entry))?,
         );
         summary.programs += 1;
-        if slot.lib != plan.base {
-            copy_sounds(base, src, &bytes, &mut have, &mut sound_edits, &mut summary)?;
-        }
     }
-    let mut all = store_edits(&index, &puts, &cleared, &[]);
-    all.extend(sound_edits);
-    Ok((all, summary))
-}
+    let mut all = store_edits(&slot_index(base), &puts, &cleared, &[]);
 
-/// Adds the pianos / samples of `program` that `base` lacks, read from `src`.
-fn copy_sounds(
-    base: &Library,
-    src: &Library,
-    program: &[u8],
-    have: &mut HashSet<String>,
-    out: &mut Vec<EntryEdit>,
-    summary: &mut SaveSummary,
-) -> Result<(), String> {
-    let h = SoundHashes::of_bytes(program);
-    let pianos = h.pianos.iter().map(|&x| {
-        (
-            base.piano_entry(x).is_some(),
-            src.piano_entry(x),
-            IMPORTED_PIANO_DIR,
-        )
-    });
-    let samples = h.samples.iter().map(|&x| {
-        (
-            base.sample_entry(x).is_some(),
-            src.sample_entry(x),
-            IMPORTED_SAMPLE_DIR,
-        )
-    });
-    for (in_base, found, fallback) in pianos.chain(samples) {
-        if in_base {
-            continue;
+    for name in &plan.sounds.removed {
+        if !plan.sounds.added.contains_key(name) {
+            all.push(EntryEdit::Remove { name: name.clone() });
+            summary.sounds_removed += 1;
         }
-        let Some(entry) = found else {
-            summary.sounds_missing += 1;
-            continue;
-        };
-        let name = dest_path(entry, fallback);
-        if !have.insert(name.clone()) {
-            continue; // already copied for another program
-        }
-        summary.sound_bytes += src.entry_size(entry);
-        summary.sounds_added.push(name.clone());
-        out.push(EntryEdit::Put {
-            name,
-            data: src.read(entry)?,
-        });
     }
-    Ok(())
+    let user = plan
+        .sounds
+        .added
+        .iter()
+        .map(|(d, p)| (d.clone(), SoundSource::File(p.clone())));
+    let auto = pv
+        .auto
+        .into_iter()
+        .filter(|a| !plan.sounds.added.contains_key(&a.dest))
+        .map(|a| (a.dest, a.source));
+    for (dest, source) in user.chain(auto) {
+        let data = match &source {
+            SoundSource::Lib { lib, entry } => libs[*lib].read(entry)?,
+            SoundSource::File(p) => {
+                std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?
+            }
+        };
+        summary.sound_bytes += data.len() as u64;
+        summary.sounds_added.push(dest.clone());
+        all.push(EntryEdit::Put { name: dest, data });
+    }
+    Ok((all, summary))
 }
 
 /// Path of an imported sound: kept when it already sits in the backup's `Piano/` or
@@ -146,98 +247,32 @@ fn slot_index(base: &Library) -> SlotIndex {
     }
 }
 
-/// Writes the new backup to `dst` (must differ from the base file).
-pub fn save(plan: &Plan, libs: &[Library], dst: &Path) -> Result<SaveSummary, String> {
+/// Writes the new backup to `dst` (must differ from the base file). Refused when the sounds do
+/// not fit the instrument's memory.
+pub fn save(
+    plan: &Plan,
+    libs: &[Library],
+    folder: Option<&SoundFolder>,
+    dst: &Path,
+) -> Result<SaveSummary, String> {
     let base = libs.get(plan.base).ok_or("backup base não está aberto")?;
     let src = base.path().ok_or("o backup base não é um arquivo")?;
-    let (edits, summary) = edits(plan, libs)?;
+    // Checked before any sound data is read.
+    if let Some(msg) = preview(plan, libs, folder)?.usage.over_limit() {
+        return Err(msg);
+    }
+    let (edits, summary) = edits(plan, libs, folder)?;
     rewrite_backup_file(src, dst, &edits).map_err(|e| format!("{e}"))?;
     Ok(summary)
 }
 
 #[cfg(test)]
+#[path = "save_tests.rs"]
+mod more_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::fixtures::{archive, base, bundle, program};
-
-    fn names(edits: &[EntryEdit]) -> Vec<String> {
-        edits
-            .iter()
-            .map(|e| match e {
-                EntryEdit::Put { name, .. } => format!("+{name}"),
-                EntryEdit::Remove { name } => format!("-{name}"),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn an_unchanged_plan_writes_nothing() {
-        let libs = vec![base()];
-        let (e, s) = edits(&Plan::new(0, &libs[0]), &libs).unwrap();
-        assert!(e.is_empty());
-        assert_eq!(s, SaveSummary::default());
-    }
-
-    #[test]
-    fn a_bundle_program_brings_its_piano_and_sample_into_the_backup() {
-        let libs = vec![base(), bundle()];
-        let mut plan = Plan::new(0, &libs[0]);
-        plan.place((1, 0), 1, "Program/Bank G/Lo-Fi.ns4p", "Lo-Fi");
-        let (e, s) = edits(&plan, &libs).unwrap();
-        assert_eq!(
-            names(&e),
-            vec![
-                "+Program/Bank B/Lo-Fi.ns4p",
-                "+Piano/Electric/EP Y.npno",
-                "+Samp Lib/Samp Lib/Pad Z.nsmp4"
-            ]
-        );
-        assert_eq!(s.programs, 1);
-        assert_eq!(s.sound_bytes, 4 + 5);
-        assert_eq!(s.sounds_missing, 0);
-        // The program is re-headed to its new slot.
-        let EntryEdit::Put { data, .. } = &e[0] else {
-            panic!()
-        };
-        let f = CbinFile::parse(data).unwrap();
-        assert_eq!((f.header.bank_index, f.header.location_index), (1, 0));
-        assert!(f.checksum_ok());
-    }
-
-    #[test]
-    fn sounds_the_base_has_are_not_copied_and_missing_ones_are_counted() {
-        // Uses `Grand X` (in the base) and `Gone` (nowhere).
-        let p = program(2, 0, Some("Grand X"), Some("Gone"));
-        let src =
-            crate::library::Library::from_bytes("src", archive(&[("Program/Bank C/P.ns4p", &p)]))
-                .unwrap();
-        let libs = vec![base(), src];
-        let mut plan = Plan::new(0, &libs[0]);
-        plan.place((2, 0), 1, "Program/Bank C/P.ns4p", "P");
-        plan.place((2, 1), 1, "Program/Bank C/P.ns4p", "P copy");
-        let (e, s) = edits(&plan, &libs).unwrap();
-        assert_eq!(e.len(), 2, "two programs, no sound entry");
-        assert_eq!(s.sounds_missing, 2);
-        assert!(s.sounds_added.is_empty());
-    }
-
-    #[test]
-    fn rename_move_and_clear_inside_the_base_become_puts_and_removes() {
-        let libs = vec![base()];
-        let mut plan = Plan::new(0, &libs[0]);
-        plan.rename((0, 0), "Warm Pad");
-        plan.clear((0, 1));
-        let (e, s) = edits(&plan, &libs).unwrap();
-        assert_eq!(
-            names(&e),
-            vec![
-                "+Program/Bank A/Warm Pad.ns4p",
-                "-Program/Bank A/Bright.ns4p",
-                "-Program/Bank A/Warm.ns4p"
-            ]
-        );
-        assert_eq!((s.programs, s.cleared), (1, 1));
-    }
 
     #[test]
     fn imported_paths_stay_in_the_backup_tree() {
@@ -253,34 +288,5 @@ mod tests {
             dest_path("C.nsmp4", IMPORTED_SAMPLE_DIR),
             "Samp Lib/Imported/C.nsmp4"
         );
-    }
-
-    #[test]
-    fn save_writes_a_backup_that_reopens_with_the_new_program() {
-        let dir = std::env::temp_dir().join(format!("ndm-save-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let base_path = dir.join("base.ns4b");
-        let p0 = program(0, 0, None, None);
-        std::fs::write(&base_path, archive(&[("Program/Bank A/One.ns4p", &p0)])).unwrap();
-        let libs = vec![crate::library::Library::open(&base_path).unwrap(), bundle()];
-        let mut plan = Plan::new(0, &libs[0]);
-        plan.place((0, 1), 1, "Program/Bank G/Lo-Fi.ns4p", "Lo-Fi");
-        let out = dir.join("out.ns4b");
-        let s = save(&plan, &libs, &out).unwrap();
-        assert_eq!(s.sounds_added.len(), 2);
-        let back = crate::library::Library::open(&out).unwrap();
-        let progs: Vec<_> = back
-            .programs
-            .iter()
-            .map(|p| (p.name.as_str(), p.loc))
-            .collect();
-        assert_eq!(progs, vec![("One", 0), ("Lo-Fi", 1)]);
-        assert_eq!(back.programs[1].missing_sounds, 0, "its sounds came along");
-        // Saving onto the base itself is refused.
-        assert!(save(&plan, &libs, &base_path).is_err());
-        // An in-memory base cannot be saved.
-        let mem = vec![base()];
-        assert!(save(&Plan::new(0, &mem[0]), &mem, &out).is_err());
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

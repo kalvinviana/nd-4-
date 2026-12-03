@@ -281,6 +281,14 @@ impl BackupLibraryState {
                 format!("Samples ({})", self.samples.len()),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let folder_n = self.sound_folder().map_or(0, |f| f.sounds.len());
+            ui.selectable_value(
+                &mut self.active_tab,
+                BackupTab::Folder,
+                format!("Sound folder ({folder_n})"),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Your own folder of .npno pianos and .nsmp4 samples");
             ui.separator();
             ui.checkbox(
                 &mut panel.sync_knobs_on_program_load,
@@ -303,10 +311,15 @@ impl BackupLibraryState {
             if !self.filter.is_empty() && ui.button("Clear").clicked() {
                 self.filter.clear();
             }
-            if self.active_tab == BackupTab::Pianos {
+            if matches!(self.active_tab, BackupTab::Pianos | BackupTab::Folder) {
                 ui.label("Target:");
                 ui.selectable_value(&mut self.piano_slot_b, false, "Piano A");
                 ui.selectable_value(&mut self.piano_slot_b, true, "Piano B");
+            }
+            if self.active_tab == BackupTab::Folder {
+                ui.selectable_value(&mut self.synth_layer_idx, 0, "Synth A");
+                ui.selectable_value(&mut self.synth_layer_idx, 1, "Synth B");
+                ui.selectable_value(&mut self.synth_layer_idx, 2, "Synth C");
             } else if self.active_tab == BackupTab::Samples {
                 ui.label("Target:");
                 ui.selectable_value(&mut self.synth_layer_idx, 0, "Synth A");
@@ -327,6 +340,7 @@ impl BackupLibraryState {
         let mut selected_program: Option<String> = None;
         let mut selected_piano: Option<String> = None;
         let mut selected_sample: Option<String> = None;
+        let mut selected_file = None;
 
         egui::ScrollArea::vertical()
             .max_height(240.0)
@@ -336,6 +350,10 @@ impl BackupLibraryState {
                     BackupTab::Programs => &self.programs,
                     BackupTab::Pianos => &self.pianos,
                     BackupTab::Samples => &self.samples,
+                    BackupTab::Folder => {
+                        selected_file = self.render_folder_tab(ui, &query);
+                        return;
+                    }
                 };
                 if items.is_empty() {
                     ui.weak("No entries loaded. Open a .ns4b backup above or drag-and-drop .ns4b / .ns4p / .npno / .nsmp4 onto the window.");
@@ -354,6 +372,7 @@ impl BackupLibraryState {
                             BackupTab::Programs => selected_program = Some(entry.clone()),
                             BackupTab::Pianos => selected_piano = Some(entry.clone()),
                             BackupTab::Samples => selected_sample = Some(entry.clone()),
+                            BackupTab::Folder => {}
                         }
                     }
                 }
@@ -369,6 +388,18 @@ impl BackupLibraryState {
         if let Some(s) = selected_sample {
             self.init_before_load(InitTarget::Synth(self.synth_layer_idx.min(2)), panel, audio);
             self.request_sample_entry(&s);
+        }
+        match selected_file {
+            Some((nord_core::cbin::SoundKind::Piano, path)) => {
+                self.init_before_load(InitTarget::Piano(self.piano_slot_b), panel, audio);
+                self.request_piano_file(path, self.piano_slot_b);
+            }
+            Some((nord_core::cbin::SoundKind::Sample, path)) => {
+                let layer = self.synth_layer_idx.min(2);
+                self.init_before_load(InitTarget::Synth(layer), panel, audio);
+                self.request_sample_file(path, layer);
+            }
+            None => {}
         }
     }
 

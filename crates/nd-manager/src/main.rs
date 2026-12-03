@@ -15,6 +15,8 @@ use nd_manager::{bank_letter, slot_label, BANKS, PER_BANK};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
+mod sounds_ui;
+
 /// Extensions the manager opens: the backup and every Nord bundle (same list as the emulator,
 /// `nord-gui/src/file_picker.rs` `LIBRARY_EXTS`).
 const OPEN_EXTS: &[&str] = &[
@@ -55,8 +57,20 @@ struct App {
     status: String,
     error: Option<String>,
     job: Option<Job>,
-    /// The running job is a save: the pending changes clear only when it succeeds.
-    job_is_save: bool,
+    /// The sound folder (shared with the emulator through `config.json` `sound_folder`).
+    folder: Option<nord_core::cbin::SoundFolder>,
+    tab: Tab,
+    sound_filter: String,
+    /// Last save preview with the plan and folder it was computed for (`sounds_ui.rs`).
+    preview_cache: Option<(Plan, Option<PathBuf>, nd_manager::save::Preview)>,
+}
+
+/// Page of the central panel.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Programs,
+    Sounds,
 }
 
 fn main() -> eframe::Result<()> {
@@ -70,6 +84,12 @@ fn main() -> eframe::Result<()> {
         status: "Abra um backup .ns4b como base e adicione pacotes .ns4pbundle.".into(),
         ..Default::default()
     };
+    if let Some(Ok(Some(dir))) = nord_core::user_config::default_config_path()
+        .as_deref()
+        .map(nord_core::user_config::saved_sound_folder)
+    {
+        app.open_folder(&dir, false);
+    }
     for arg in std::env::args().skip(1) {
         app.open_path(Path::new(&arg));
     }
@@ -99,12 +119,15 @@ fn suggested_save_name(base: &str) -> String {
 /// One line about a finished save.
 fn save_message(s: &SaveSummary, dst: &Path) -> String {
     let mut msg = format!(
-        "Salvo em {}: {} programa(s), {} posição(ões) apagada(s), {} piano(s)/sample(s) copiado(s) ({:.1} MB).",
+        "Salvo em {}: {} programa(s), {} posição(ões) apagada(s), {} piano(s)/sample(s) copiado(s) ({:.1} MB), {} removido(s). Teclado: {} de pianos, {} de samples.",
         dst.display(),
         s.programs,
         s.cleared,
         s.sounds_added.len(),
-        s.sound_bytes as f64 / 1e6
+        s.sound_bytes as f64 / 1e6,
+        s.sounds_removed,
+        nd_manager::sounds::gb(s.usage.piano),
+        nd_manager::sounds::gb(s.usage.sample)
     );
     if s.sounds_missing > 0 {
         msg.push_str(&format!(
@@ -127,6 +150,31 @@ fn slot_text(slot: SlotId, name: Option<&str>) -> String {
 }
 
 impl App {
+    /// Indexes `dir` as the sound folder; `remember` stores it for the next start (and for the
+    /// emulator, which reads the same setting).
+    fn open_folder(&mut self, dir: &Path, remember: bool) {
+        match nord_core::cbin::SoundFolder::scan(dir) {
+            Ok(f) => {
+                self.status = format!(
+                    "Pasta de sons: {} pianos e {} samples em {}.",
+                    f.total(nord_core::cbin::SoundKind::Piano).0,
+                    f.total(nord_core::cbin::SoundKind::Sample).0,
+                    dir.display()
+                );
+                self.folder = Some(f);
+                if remember {
+                    if let Some(cfg) = nord_core::user_config::default_config_path() {
+                        let saved = dir.display().to_string();
+                        let _ = nord_core::user_config::update(&cfg, |c| {
+                            c.sound_folder = Some(saved);
+                        });
+                    }
+                }
+            }
+            Err(e) => self.error = Some(format!("Pasta de sons: {e}")),
+        }
+    }
+
     fn open_path(&mut self, path: &Path) {
         if !is_openable(path) {
             self.error = Some(format!("Tipo de arquivo não suportado: {}", path.display()));
@@ -178,13 +226,13 @@ impl App {
         }
         let Some(dst) = dlg.save_file() else { return };
         let libs = self.libs.clone();
+        let folder = self.folder.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let r = save::save(&plan, &libs, &dst).map(|s| save_message(&s, &dst));
+            let r = save::save(&plan, &libs, folder.as_ref(), &dst).map(|s| save_message(&s, &dst));
             let _ = tx.send(r);
         });
         self.job = Some(rx);
-        self.job_is_save = true;
         self.status = "Salvando o backup... (pode levar alguns minutos)".into();
     }
 
@@ -216,7 +264,6 @@ impl App {
             let _ = tx.send(r);
         });
         self.job = Some(rx);
-        self.job_is_save = false;
         self.status = "Exportando o pacote...".into();
     }
 
@@ -224,11 +271,6 @@ impl App {
         let Some(rx) = &self.job else { return };
         match rx.try_recv() {
             Ok(Ok(msg)) => {
-                if self.job_is_save {
-                    if let Some(p) = &mut self.plan {
-                        p.mark_saved();
-                    }
-                }
                 self.status = msg;
                 self.error = None;
                 self.job = None;
@@ -247,6 +289,15 @@ impl App {
             let busy = self.job.is_some();
             if ui.button("📂 Abrir backup ou pacote...").clicked() {
                 self.pick_and_open();
+            }
+            if ui
+                .button("🎵 Pasta de sons...")
+                .on_hover_text("A pasta com seus pianos (.npno) e samples (.nsmp4). Fica lembrada.")
+                .clicked()
+            {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.open_folder(&dir, true);
+                }
             }
             let dirty = self.plan.as_ref().is_some_and(Plan::is_dirty);
             if ui
@@ -271,10 +322,10 @@ impl App {
             if let Some(p) = &self.plan {
                 ui.separator();
                 ui.label(format!(
-                    "Base: {} · {} programas · {} alteração(ões) pendente(s)",
+                    "Base: {} · {} programas · {} alteração(ões) em relação à base",
                     self.libs[p.base].label,
                     p.len(),
-                    p.changes().len()
+                    p.changes().len() + p.sounds.removed.len() + p.sounds.added.len()
                 ));
             }
         });
@@ -456,7 +507,17 @@ impl eframe::App for App {
             .default_width(380.0)
             .show(ctx, |ui| self.library_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::both().show(ui, |ui| self.banks(ui));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::Programs, "Programas");
+                ui.selectable_value(&mut self.tab, Tab::Sounds, "Sons do teclado");
+            });
+            ui.separator();
+            match self.tab {
+                Tab::Programs => {
+                    egui::ScrollArea::both().show(ui, |ui| self.banks(ui));
+                }
+                Tab::Sounds => self.sounds_tab(ui),
+            }
         });
     }
 }

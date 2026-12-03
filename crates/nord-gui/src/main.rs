@@ -223,6 +223,18 @@ impl Stage4App {
                 eprintln!("[GUI] Could not read program file: {}", path.display());
             }
         }
+        // The sound folder chosen in the library drawer (`library/sound_folder.rs`), indexed again.
+        if app.shot.is_none() {
+            if let Some(Ok(Some(folder))) = app
+                .config_path
+                .as_deref()
+                .map(nord_core::user_config::saved_sound_folder)
+            {
+                if let Err(e) = app.library.set_sound_folder(&folder) {
+                    app_log(&format!("start: sound folder {}: {e}", folder.display()));
+                }
+            }
+        }
         let explicit = !cli.initial_backups.is_empty();
         let saved = saved_library();
         app_log(&format!(

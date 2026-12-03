@@ -4,6 +4,7 @@
 //! rename and clear in memory; nothing touches a file until `save::save` writes a new backup.
 
 use crate::library::Library;
+use crate::sounds::KeyboardSounds;
 use crate::{BANKS, PER_BANK};
 use std::collections::BTreeMap;
 
@@ -26,6 +27,8 @@ pub struct Plan {
     pub base: usize,
     original: BTreeMap<SlotId, Slot>,
     slots: BTreeMap<SlotId, Slot>,
+    /// Pianos and samples added to or removed from the instrument (`sounds.rs`).
+    pub sounds: KeyboardSounds,
 }
 
 impl Plan {
@@ -46,6 +49,7 @@ impl Plan {
             base,
             original: slots.clone(),
             slots,
+            sounds: KeyboardSounds::default(),
         }
     }
 
@@ -126,9 +130,15 @@ impl Plan {
             .collect()
     }
 
-    /// `true` when there is something to save.
+    /// `true` when there is something to save. The base file never changes (saving writes a
+    /// new file), so the changes stay pending after a save and a second save writes them again.
     pub fn is_dirty(&self) -> bool {
-        self.original != self.slots
+        self.original != self.slots || !self.sounds.is_empty()
+    }
+
+    /// Every occupied slot.
+    pub fn slots(&self) -> impl Iterator<Item = (&SlotId, &Slot)> {
+        self.slots.iter()
     }
 
     /// Number of programs in the banks.
@@ -139,11 +149,6 @@ impl Plan {
     /// `true` when every slot is empty.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
-    }
-
-    /// Forget the changes (after a save the new file is the base).
-    pub fn mark_saved(&mut self) {
-        self.original = self.slots.clone();
     }
 }
 
@@ -167,6 +172,15 @@ mod tests {
         );
         assert!(!plan.is_dirty());
         assert!(plan.changes().is_empty());
+        let mut with_sound = plan.clone();
+        with_sound
+            .sounds
+            .removed
+            .insert("Piano/Grand/Grand X.npno".into());
+        assert!(
+            with_sound.is_dirty(),
+            "a sound change alone is something to save"
+        );
     }
 
     #[test]
@@ -187,8 +201,8 @@ mod tests {
         assert!(plan.changes().iter().all(|(s, _)| *s != (6, 0)));
         plan.swap((0, 5), (0, 0)); // back
         assert_eq!(plan.changes().len(), 1, "only the rename is left");
-        plan.mark_saved();
-        assert!(!plan.is_dirty());
+        assert!(plan.is_dirty());
+        assert_eq!(plan.slots().count(), 2);
     }
 
     #[test]

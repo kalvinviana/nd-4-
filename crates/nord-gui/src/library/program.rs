@@ -58,16 +58,32 @@ impl BackupLibraryState {
         match res {
             Ok(mut prog) => {
                 let refs = self.resolve_refs(owner, |a| a.resolve_program_sounds(&prog));
-                self.notices.extend(missing_sounds(&prog, &refs));
+                // Sounds no open bank holds come from the sound folder when it has them.
+                let folder = self.folder_refs(&prog, &refs);
+                self.notices
+                    .extend(missing_sounds(&prog, &folder.fill(&refs)));
                 let active_mask = prog.global.scene_1_mask | prog.global.scene_2_mask;
+                let [fs_a, fs_b, fs_c] = folder.synth;
                 let piano_jobs = [
-                    (false, prog.piano.layer_a.enabled, 2u8, refs.piano_a),
-                    (true, prog.piano.layer_b.enabled, 3u8, refs.piano_b),
+                    (
+                        false,
+                        prog.piano.layer_a.enabled,
+                        2u8,
+                        refs.piano_a,
+                        folder.piano_a,
+                    ),
+                    (
+                        true,
+                        prog.piano.layer_b.enabled,
+                        3u8,
+                        refs.piano_b,
+                        folder.piano_b,
+                    ),
                 ];
                 let synth_jobs = [
-                    (0usize, prog.synth.layer_a.enabled, 4u8, refs.synth_a),
-                    (1usize, prog.synth.layer_b.enabled, 5u8, refs.synth_b),
-                    (2usize, prog.synth.layer_c.enabled, 6u8, refs.synth_c),
+                    (0usize, prog.synth.layer_a.enabled, 4u8, refs.synth_a, fs_a),
+                    (1usize, prog.synth.layer_b.enabled, 5u8, refs.synth_b, fs_b),
+                    (2usize, prog.synth.layer_c.enabled, 6u8, refs.synth_c, fs_c),
                 ];
 
                 let stem = Path::new(entry_name)
@@ -85,21 +101,27 @@ impl BackupLibraryState {
                 audio.send_command(AudioCommand::LoadProgram(Box::new(prog)));
 
                 let mut resolved_count = 0usize;
-                for (slot_b, enabled, bit, entry_opt) in piano_jobs {
+                for (slot_b, enabled, bit, entry_opt, file_opt) in piano_jobs {
                     let needed = enabled || active_mask == 0 || (active_mask & (1 << bit)) != 0;
                     if needed {
                         if let Some(entry) = entry_opt {
                             resolved_count += 1;
                             self.schedule_piano_entry(&entry, slot_b, true);
+                        } else if let Some(path) = file_opt {
+                            resolved_count += 1;
+                            self.schedule_piano_file(path, slot_b, true);
                         }
                     }
                 }
-                for (layer_idx, enabled, bit, entry_opt) in synth_jobs {
+                for (layer_idx, enabled, bit, entry_opt, file_opt) in synth_jobs {
                     let needed = enabled || active_mask == 0 || (active_mask & (1 << bit)) != 0;
                     if needed {
                         if let Some(entry) = entry_opt {
                             resolved_count += 1;
                             self.schedule_sample_entry(&entry, layer_idx, true);
+                        } else if let Some(path) = file_opt {
+                            resolved_count += 1;
+                            self.schedule_sample_file(path, layer_idx, true);
                         }
                     }
                 }

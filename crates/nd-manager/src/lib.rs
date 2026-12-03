@@ -10,6 +10,7 @@ pub mod bundle;
 pub mod library;
 pub mod plan;
 pub mod save;
+pub mod sounds;
 
 /// Banks of a Nord Stage 4 program library (`A..H`).
 /// VERIFIED: `bank_index` `0..7` in the `.ns4p` header; the Factory Restore fills A-F, G-H empty

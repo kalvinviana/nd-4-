@@ -16,6 +16,7 @@ mod poll;
 mod preset_export;
 mod preset_load;
 mod program;
+pub mod sound_folder;
 #[cfg(test)]
 mod support;
 mod ui;
@@ -40,6 +41,8 @@ pub enum BackupTab {
     Programs,
     Pianos,
     Samples,
+    /// Loose `.npno` / `.nsmp4` files of the user's sound folder (`sound_folder.rs`).
+    Folder,
 }
 
 #[derive(Debug)]
@@ -87,6 +90,11 @@ pub struct BackupLibraryState {
     pub pending_jobs: usize,
     /// The file dialog opened by Browse, while it is open (`file_picker`).
     pending_pick: Option<crate::file_picker::PendingPick>,
+    /// The folder dialog of the Sound folder tab, while it is open.
+    pending_folder_pick: Option<crate::file_picker::PendingPick>,
+    /// The indexed sound folder (`sound_folder.rs`): listed in its tab and used for the sounds
+    /// a program's banks lack.
+    sound_folder: Option<nord_core::cbin::SoundFolder>,
     /// Firmware messages for the Program OLED raised by loads (`Piano not found`, ...); the panel
     /// poll turns them into toasts.
     notices: Vec<FwMessage>,
@@ -147,6 +155,8 @@ impl BackupLibraryState {
             merge_into_program: false,
             pending_jobs: 0,
             pending_pick: None,
+            pending_folder_pick: None,
+            sound_folder: None,
             notices: Vec::new(),
             status_message: "No .ns4b backup loaded".to_string(),
             error_message: None,
