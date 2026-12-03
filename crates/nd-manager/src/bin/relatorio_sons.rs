@@ -5,12 +5,18 @@
 use std::io::Read;
 use std::path::PathBuf;
 
+/// The folder to read: the first argument, else the folder of the program itself (the user
+/// copies it into the sound folder and double-clicks it), else the current folder.
+fn root_from(arg: Option<PathBuf>, exe: Option<PathBuf>) -> PathBuf {
+    arg.or_else(|| exe?.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn main() {
-    let root = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok()?.parent().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."));
+    let root = root_from(
+        std::env::args_os().nth(1).map(PathBuf::from),
+        std::env::current_exe().ok(),
+    );
     println!("Lendo {} ...", root.display());
     let result = nd_manager::report::run(&root, |p| println!("  {}", p.display()));
     match result {
@@ -28,4 +34,17 @@ fn main() {
     }
     println!("\nAperte Enter para fechar.");
     let _ = std::io::stdin().read(&mut [0u8]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_is_the_argument_else_the_program_folder() {
+        let exe = Some(PathBuf::from("/Users/k/NORD/relatorio-sons.exe"));
+        assert_eq!(root_from(None, exe.clone()), PathBuf::from("/Users/k/NORD"));
+        assert_eq!(root_from(Some("/x".into()), exe), PathBuf::from("/x"));
+        assert_eq!(root_from(None, None), PathBuf::from("."));
+    }
 }
