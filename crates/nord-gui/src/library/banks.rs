@@ -175,6 +175,11 @@ impl BackupLibraryState {
         self.samples.clear();
         self.program_slots.clear();
         self.preset_slots.clear();
+        self.pack_banks.clear();
+        self.folder_keys.clear();
+        self.folder_paths.clear();
+        // The sound folder stays: its sounds are still on the "instrument".
+        self.list_folder_sounds();
         self.layout_rev = self.layout_rev.wrapping_add(1);
         self.status_message = "No .ns4b backup loaded".to_string();
         self.error_message = None;
@@ -211,6 +216,8 @@ impl BackupLibraryState {
         let mut reader = BufReader::new(
             File::open(path).map_err(|e| format!("failed to reopen '{}': {e}", path.display()))?,
         );
+        // Folder sounds step aside so the bank's entries keep their plain names; listed again below.
+        self.unlist_folder_sounds();
         let bank = self.extra_banks.len() + 1;
         let mut listed = self.listed_fingerprints();
         let mut report = BankMerge::default();
@@ -280,6 +287,7 @@ impl BackupLibraryState {
             path: path.to_path_buf(),
             archive: Arc::new(archive),
         });
+        self.list_folder_sounds();
         self.error_message = None;
         self.status_message = report.summary(&label);
         Ok(report)

@@ -34,6 +34,10 @@ impl BackupLibraryState {
             });
             return;
         }
+        if let Some(file) = self.folder_file(entry_name) {
+            self.schedule_piano_file(file, slot_b, from_program);
+            return;
+        }
         let Some((path, archive, real)) = self.source_of(entry_name) else {
             self.error_message = Some("Open an .ns4b archive first".to_string());
             self.notices.push(FwMessage::PianoNotFound);
@@ -98,6 +102,10 @@ impl BackupLibraryState {
             });
             return;
         }
+        if let Some(file) = self.folder_file(entry_name) {
+            self.schedule_sample_file(file, layer_idx, from_program);
+            return;
+        }
         let Some((path, archive, real)) = self.source_of(entry_name) else {
             self.error_message = Some("Open an .ns4b archive first".to_string());
             self.notices.push(FwMessage::SampleNotFound);
@@ -148,7 +156,10 @@ impl BackupLibraryState {
     /// Decodes a `.npno` file on disk (served from the cache when it was loaded before);
     /// `from_program` marks a load that follows a program (sound folder fallback).
     pub(super) fn schedule_piano_file(&mut self, path: PathBuf, slot_b: bool, from_program: bool) {
-        let key = path.display().to_string();
+        // A listed folder sound keeps its catalog key, so the PIANO SELECT dial follows it.
+        let key = self
+            .folder_key_of(&path)
+            .unwrap_or_else(|| path.display().to_string());
         if let Some(cached) = self.piano_cache.get(&key) {
             let _ = self.result_tx.send(LibraryLoadOutcome::Piano {
                 key,
@@ -199,7 +210,9 @@ impl BackupLibraryState {
         layer_idx: usize,
         from_program: bool,
     ) {
-        let key = path.display().to_string();
+        let key = self
+            .folder_key_of(&path)
+            .unwrap_or_else(|| path.display().to_string());
         let layer_idx = layer_idx.min(2);
         if let Some(cached) = self.sample_cache.get(&key) {
             let _ = self.result_tx.send(LibraryLoadOutcome::SynthSample {

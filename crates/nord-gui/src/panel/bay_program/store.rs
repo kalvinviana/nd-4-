@@ -13,8 +13,35 @@ pub const BANKS: u8 = 8;
 pub const PAGES: u8 = 8;
 /// Programs per bank.
 pub const PER_BANK: u16 = 64;
-/// Total program locations.
+/// Total program locations of the instrument (`A:11`..`H:88`): Organize, Import and Export never
+/// go past it.
 pub const TOTAL: u16 = BANKS as u16 * PER_BANK;
+
+/// Most banks the panel can browse: the eight of the instrument plus read-only pack banks
+/// `I`..`Z` (bundles of the user's sound folder, one or more banks each, `library/packs.rs`).
+/// ASSUMED: 18 pack banks (1152 programs) cover a user's bundles; more are left out.
+pub const MAX_BANKS: u8 = 26;
+
+std::thread_local! {
+    /// Banks the panel browses right now (`BANKS` plus the pack banks), set by the library on the
+    /// UI thread. Thread-local so tests running in parallel never see each other's value.
+    static ACTIVE_BANKS: std::cell::Cell<u8> = const { std::cell::Cell::new(BANKS) };
+}
+
+/// Banks the panel browses (`BANKS..=MAX_BANKS`).
+pub fn active_banks() -> u8 {
+    ACTIVE_BANKS.with(|c| c.get()).clamp(BANKS, MAX_BANKS)
+}
+
+/// Sets the browsable bank count (clamped to `BANKS..=MAX_BANKS`).
+pub fn set_active_banks(n: u8) {
+    ACTIVE_BANKS.with(|c| c.set(n.clamp(BANKS, MAX_BANKS)));
+}
+
+/// Locations the panel browses: [`TOTAL`] plus the pack banks.
+pub fn active_total() -> u16 {
+    u16::from(active_banks()) * PER_BANK
+}
 
 /// A program location such as `C:87` (bank C, page 8, program 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -32,9 +59,9 @@ impl ProgLoc {
         u16::from(self.bank) * PER_BANK + u16::from(self.page) * 8 + u16::from(self.slot)
     }
 
-    /// Location of flat index `i` (wraps).
+    /// Location of flat index `i` (wraps over the browsable banks).
     pub fn from_index(i: u16) -> Self {
-        let i = i % TOTAL;
+        let i = i % active_total();
         Self {
             bank: (i / PER_BANK) as u8,
             page: ((i % PER_BANK) / 8) as u8,
@@ -46,7 +73,7 @@ impl ProgLoc {
     pub fn label(self) -> String {
         format!(
             "{}:{}{}",
-            (b'A' + self.bank.min(BANKS - 1)) as char,
+            (b'A' + self.bank.min(MAX_BANKS - 1)) as char,
             self.page + 1,
             self.slot + 1
         )
@@ -61,12 +88,12 @@ impl ProgLoc {
         let bank = b[0].checked_sub(b'A')?;
         let page = b[2].checked_sub(b'1')?;
         let slot = b[3].checked_sub(b'1')?;
-        (bank < BANKS && page < PAGES && slot < 8).then_some(Self { bank, page, slot })
+        (bank < active_banks() && page < PAGES && slot < 8).then_some(Self { bank, page, slot })
     }
 
     /// Move by `delta` programs (wraps over all banks).
     pub fn step(self, delta: i32) -> Self {
-        let i = (i32::from(self.index()) + delta).rem_euclid(i32::from(TOTAL));
+        let i = (i32::from(self.index()) + delta).rem_euclid(i32::from(active_total()));
         Self::from_index(i as u16)
     }
 
@@ -78,8 +105,13 @@ impl ProgLoc {
 
     /// BANK buttons: previous/next bank (wraps).
     pub fn step_bank(self, delta: i32) -> Self {
-        let bank = (i32::from(self.bank) + delta).rem_euclid(i32::from(BANKS)) as u8;
+        let bank = (i32::from(self.bank) + delta).rem_euclid(i32::from(active_banks())) as u8;
         Self { bank, ..self }
+    }
+
+    /// A read-only pack bank (`I` and after): never a Store target.
+    pub fn is_pack(self) -> bool {
+        self.bank >= BANKS
     }
 
     /// Same page, program button `n` (1..=8); other values keep the slot.
@@ -277,6 +309,24 @@ mod tests {
         assert_eq!(first.step_bank(-1).bank, BANKS - 1);
         assert_eq!(first.with_button(5).slot, 4);
         assert_eq!(first.with_button(0), first);
+    }
+
+    #[test]
+    fn pack_banks_extend_browsing_past_h_only_while_they_are_open() {
+        assert_eq!(active_banks(), BANKS);
+        assert_eq!(ProgLoc::parse("I:11"), None);
+        set_active_banks(10);
+        let i11 = ProgLoc::parse("I:11").unwrap();
+        assert!(i11.is_pack() && !ProgLoc::parse("H:88").unwrap().is_pack());
+        assert_eq!(i11.label(), "I:11");
+        assert_eq!(ProgLoc::parse("H:88").unwrap().step(1), i11);
+        assert_eq!(ProgLoc::default().step_bank(-1).label(), "J:11");
+        assert_eq!(ProgLoc::from_index(active_total()), ProgLoc::default());
+        set_active_banks(99);
+        assert_eq!(active_banks(), MAX_BANKS);
+        assert_eq!(ProgLoc::from_index(active_total() - 1).label(), "Z:88");
+        set_active_banks(0);
+        assert_eq!(active_banks(), BANKS);
     }
 
     #[test]

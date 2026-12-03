@@ -12,6 +12,8 @@ impl BackupLibraryState {
     /// Hands the backup names to the Program area (LIST, Preset Library, Num order) and runs the
     /// load requests it queued (program dial, program buttons, preset browser).
     pub fn sync_program_panel(&mut self, panel: &mut Stage4PanelState, audio: &AudioHandle) {
+        // Pack banks (I..) are browsable while their bundles are open (`packs.rs`).
+        crate::panel::bay_program::store::set_active_banks(self.active_bank_count());
         panel
             .program_ui
             .sync_catalog(&self.programs, &self.pianos, &self.samples);

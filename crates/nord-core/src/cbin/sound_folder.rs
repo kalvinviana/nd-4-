@@ -75,6 +75,8 @@ pub struct SoundFolder {
     pub root: PathBuf,
     /// Every sound, sorted by kind, category, then name.
     pub sounds: Vec<FolderSound>,
+    /// Stage 4 libraries found on the way: backups (`.ns4b`) and bundles (`.ns4pbundle`), sorted.
+    pub libraries: Vec<PathBuf>,
     /// Name hash of every other size / version spelling -> best sound index (`sound_names`).
     close: HashMap<(SoundKind, u32), (usize, Rank)>,
 }
@@ -83,8 +85,10 @@ impl SoundFolder {
     /// Scans `root` recursively. Unreadable subfolders are skipped; an unreadable root is an error.
     pub fn scan(root: &Path) -> Result<Self, String> {
         let mut sounds = Vec::new();
+        let mut libraries = Vec::new();
         std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
-        walk(root, root, 0, &mut sounds);
+        walk(root, root, 0, &mut sounds, &mut libraries);
+        libraries.sort();
         sounds.sort_by(|a, b| {
             (a.kind, a.category.to_lowercase(), a.stem.to_lowercase()).cmp(&(
                 b.kind,
@@ -96,6 +100,7 @@ impl SoundFolder {
         Ok(Self {
             root: root.to_path_buf(),
             sounds,
+            libraries,
             close,
         })
     }
@@ -160,7 +165,16 @@ fn close_index(sounds: &[FolderSound]) -> HashMap<(SoundKind, u32), (usize, Rank
     out
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<FolderSound>) {
+/// Extensions of the Stage 4 libraries a scan records.
+pub const LIBRARY_EXTS: [&str; 2] = ["ns4b", "ns4pbundle"];
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<FolderSound>,
+    libs: &mut Vec<PathBuf>,
+) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -169,8 +183,13 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<FolderSound>) {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
             if depth < MAX_DEPTH {
-                walk(root, &path, depth + 1, out);
+                walk(root, &path, depth + 1, out, libs);
             }
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if LIBRARY_EXTS.iter().any(|l| l.eq_ignore_ascii_case(ext)) {
+            libs.push(path);
             continue;
         }
         let Some(kind) = SoundKind::of_path(&path) else {
@@ -216,6 +235,8 @@ mod tests {
             ("Loose EP 6.0.npno", 2),
             ("readme.txt", 1),
             ("Strings/old.nsmp3", 1),
+            ("bundle/Pack.ns4pbundle", 1),
+            ("Factory.NS4B", 1),
         ] {
             let p = root.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -245,6 +266,18 @@ mod tests {
         );
         assert_eq!(f.total(SoundKind::Piano), (2, 12));
         assert_eq!(f.total(SoundKind::Sample), (3, 14));
+        let libs: Vec<_> = f
+            .libraries
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
+            .collect();
+        assert_eq!(
+            libs,
+            vec![
+                PathBuf::from("Factory.NS4B"),
+                PathBuf::from("bundle/Pack.ns4pbundle")
+            ]
+        );
         let cats: Vec<_> = f.by_category(SoundKind::Sample).into_keys().collect();
         assert_eq!(cats, vec!["Grand Piano", "Strings"]);
         std::fs::remove_dir_all(&root).ok();

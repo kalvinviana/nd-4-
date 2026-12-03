@@ -242,6 +242,13 @@ impl ProgramUi {
         };
         let category = self.store.editor.category;
         let target = self.store.target;
+        if matches!(target, Some(StoreTarget::Bank(l)) if l.is_pack()) {
+            // Pack banks (I..) show the bundles of the sound folder: read-only.
+            self.set_message("Pack bank: read-only".to_string());
+            self.store.cancel();
+            self.screen = Screen::Home;
+            return Vec::new();
+        }
         if matches!(target, Some(StoreTarget::Bank(_))) && self.store_blocked() {
             // Memory Protect (System menu page 1): nothing is written, the screen closes.
             self.store.cancel();

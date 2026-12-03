@@ -58,6 +58,7 @@ impl BackupLibraryState {
         );
         self.error_message = None;
         self.sound_folder = Some(folder);
+        self.list_folder_sounds();
         Ok(n)
     }
 
@@ -70,6 +71,8 @@ impl BackupLibraryState {
     pub fn remember_sound_folder(&mut self, root: &Path, config: Option<&Path>) {
         match self.set_sound_folder(root) {
             Ok(_) => {
+                // Its backup and bundles open too, as on start-up.
+                self.open_folder_libraries();
                 if let Some(cfg) = config {
                     let saved = root.display().to_string();
                     if let Err(e) = nord_core::user_config::update(cfg, |c| {

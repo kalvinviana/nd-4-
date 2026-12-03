@@ -2,6 +2,11 @@
 //!
 //! Launches the interactive 1:1 hardware control surface and spawns the
 //! real-time CPAL audio host thread and MIDIR input listener.
+//!
+//! On Windows it is a window application: no console opens next to it, so closing the window is
+//! the only way it ends. Start-up and library messages go to `app.log` next to `config.json`.
+
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 use eframe::egui;
 use nord_gui::audio::start_audio_and_midi;
@@ -268,6 +273,14 @@ impl Stage4App {
                     app.library.error_message = Some(e);
                 }
             }
+        }
+        // The backup and bundles of the sound folder, as if installed: bundles become banks I.. .
+        if app.shot.is_none() && app.library.sound_folder().is_some() {
+            let n = app.library.open_folder_libraries();
+            app_log(&format!(
+                "start: {n} libraries of the sound folder; {}",
+                app.library.status_message
+            ));
         }
         if let Some(slot) = startup_slot(cli.initial_slot, program_file, app.library.is_open()) {
             app_log(&format!("startup program {slot}"));
