@@ -48,6 +48,36 @@ Instrument memory (`sounds.rs`): pianos `PIANO_MEMORY` = 2 GiB, samples `SAMPLE_
 
 After a save the base file is unchanged, so the changes stay pending against it and a second save writes them all again.
 
+## 7. Single window (`nd_manager::ui`, `nord-gui/src/shell.rs`)
+
+The manager screens live in the library (`nd_manager::ui::ManagerUi`, feature `app`) and draw
+inside any `egui::Ui` (`show(ui, page)`, panels with `show_inside`). Two front ends use them:
+
+| Front end | Pages |
+|---|---|
+| `gerenciador-nd` | its own switch: Programas, Sons do teclado, Relatório |
+| `nd-matrix-1` bar pills | `TOCAR` (the panel, 2D or 3D, with sound), `BANCOS` (Programas), `TECLADO` (Sons do teclado), `RELATÓRIO` (Relatório) |
+
+In `nd-matrix-1` the manager is created on the first manager screen and opens the backups the
+emulator plays from (`BackupLibraryState::bank_paths`). Files dropped on a manager screen open in
+the manager, on `TOCAR` in the emulator. The 3D pointer mapping is dropped while a manager screen
+is shown (`panel3d::forget`). `--screen tocar|bancos|teclado|relatorio` opens on a screen.
+
+## 8. Report and identical copies (`report.rs`, `duplicates.rs`, `ui/report.rs`)
+
+The Relatório page runs the sound report of `report::run` on the sound folder (the same text as
+`relatorio-sons`, saved on request as `relatorio-sons.txt`) and finds byte-identical copies:
+
+| Step | Rule |
+|---|---|
+| Files compared | `.npno`, `.nsmp4`, `.nsmp3`, `.ns4p`, `.ns4b`, `.ns4pbundle` under the folder, `_repetidos/` skipped |
+| Identical | equal size, then equal bytes (1 MiB chunks); only same-size files are read |
+| Copy that stays | no copy marker (`" (1)"`, `" - Copia"`, `" copy"`), then the shallowest, shortest path, then by name |
+| Move | each extra copy to `_repetidos/<same relative path>` (`" (2)"` when taken), then `_repetidos/LEIA-ME.txt` lists origin, destination and the copy that stayed. Nothing is deleted. |
+
+The folder is re-indexed after a move. Tests: `duplicates.rs` (markers, grouping, keep rule,
+move and list, chunked compare), `ui/report.rs` (summary, background job).
+
 ## 6. Not done
 
 Programs of other instruments (`.ns3f`, `.np4p`, `.nw2p`, ...) are not converted; Sample Library 3 (`.nsmp3`) is not converted. Both need their formats decoded first.

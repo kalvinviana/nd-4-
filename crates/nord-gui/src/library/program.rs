@@ -97,9 +97,12 @@ impl BackupLibraryState {
                     prog.name = stem.to_string();
                 }
                 panel.apply_program(&prog);
-                // A pack program shows its pack-bank place (`I:11`), not the one in its header.
-                if let Some(label) = self.pack_label_of(entry_name) {
+                // A pack program shows its pack-bank place (`I:11`) and its bundle name, not the
+                // place in its header.
+                panel.prog_pack = None;
+                if let Some((label, pack)) = self.pack_of(entry_name) {
                     panel.prog_id = label;
+                    panel.prog_pack = Some(pack);
                 }
                 self.loaded_slot = self.slot_of(entry_name);
                 audio.send_command(AudioCommand::LoadProgram(Box::new(prog)));

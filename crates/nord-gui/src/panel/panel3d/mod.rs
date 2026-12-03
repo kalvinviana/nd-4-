@@ -97,17 +97,20 @@ pub fn render_panel_3d(ui: &mut Ui, state: &mut Stage4PanelState, audio_handle: 
         BODY_DEPTH,
     );
     let mut parts = scene::raised_parts(&assets.layout, &map);
-    let black = keys::black_keys(&assets.layout, &map);
+    let keys = keys::keys(&assets.layout, &map);
     let first_key = parts.len();
-    for k in &black {
+    let mut pressed = Vec::with_capacity(keys.len());
+    for k in &keys {
         let mut part = k.part;
         let n = k.midi as usize;
         let sounding = state.midi_active_keys.get(n).copied().unwrap_or(false)
             || state.mouse_held_note == Some(k.midi)
             || state.computer_kb.is_sounding(k.midi);
         if sounding {
-            part.height *= PRESSED_FRACTION;
+            // A key goes down by its own travel, never below the plate.
+            part.height -= part.height.min(scene::key_travel(&assets.layout));
         }
+        pressed.push(sounding);
         parts.push(part);
     }
     // A cap under a held mouse button is drawn pressed in.
@@ -128,15 +131,26 @@ pub fn render_panel_3d(ui: &mut Ui, state: &mut Stage4PanelState, audio_handle: 
         .iter()
         .map(|t| (t.texture.id(), t.u_start, t.u_end))
         .collect();
-    for (i, k) in black.iter().enumerate() {
-        split.parts[first_key + i] = keys::plate_region(&tiles, k.region, &map);
+    for (i, k) in keys.iter().enumerate() {
+        let mut top = keys::plate_region(&tiles, k.region, &map);
+        if pressed[i] {
+            let c = if k.black {
+                keys::PRESSED_BLACK
+            } else {
+                keys::PRESSED_WHITE
+            };
+            keys::tint(&mut top, c);
+        }
+        split.parts[first_key + i] = top;
     }
 
     let eye = proj.eye();
     let mut out = reproject::MeshOut::default();
     out.flat(&scene::body(&map, eye), &proj);
     out.textured(&split.base, 0.0, &proj);
-    let order = scene::far_to_near(&parts, &proj);
+    // Controls far to near, then the keys in their own order (white keys, then black keys).
+    let mut order = scene::far_to_near(&parts[..first_key], &proj);
+    order.extend(first_key..parts.len());
     for &i in &order {
         out.flat(&scene::walls(&parts[i], parts[i].height, eye), &proj);
         out.textured(&split.parts[i], parts[i].height, &proj);
@@ -244,8 +258,9 @@ mod tests {
             .data(|d| d.get_temp::<Frame3d>(frame_id()))
             .expect("frame stored");
         assert!(frame.parts.len() > 100);
-        // Screen point of a cap top maps back onto that cap on the flat panel.
-        let part = frame.parts[frame.parts.len() / 2];
+        // Screen point of a cap top maps back onto that cap on the flat panel (the farthest
+        // control, so no key stands in front of it).
+        let part = *frame.parts.last().unwrap();
         let (s, _) = frame
             .proj
             .project([part.c[0], part.c[1], part.height])

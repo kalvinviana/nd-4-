@@ -9,7 +9,7 @@ black keys. It is a second way to show the same panel: every control, LED, scree
 the behaviour and sound of the flat panel, because the flat panel is still what handles input.
 
 Out of scope: a copy of any vendor's industrial design (the plate is the project's own Slate
-Matrix look, D251), modelled white keys, faders and drawbars as 3D parts, GPU shaders.
+Matrix look, D251), faders and drawbars as 3D parts (they stay flat and work), GPU shaders.
 
 ## 2. Frame pipeline
 
@@ -46,9 +46,13 @@ All heights are in plate layout pixels (2632 px plate) and `ASSUMED` (chosen by 
 |---|---|---|---|
 | Button (97) | layout rectangle | 6 | rectangle + 4 px (the sprite is drawn 4 px larger) |
 | Pot (25) / encoder (6) | disc r 14 / 13 | 15 / 12 | ±20 px |
-| Black key (36) | layout rectangle | 11 | none: the top shows the key's plate pixels |
+| White key (52) | layout rectangle | 8 | none: the top shows the key's plate pixels |
+| Black key (36) | layout rectangle | 8 + 11 | none: the top shows the key's plate pixels |
 
-A cap under the held mouse button, and a sounding black key, is drawn at 40 % of its height.
+A cap under the held mouse button is drawn at 40 % of its height. A sounding key goes down by 3
+layout pixels and its top takes the flat panel's pressed colour (`#c5e8e5` white, darker black).
+Draw order: controls far to near, then all white keys, then all black keys; clicks test the
+reverse order, so a black key wins over the white key under it.
 Light comes from above, front-left; a face gets `0.42 + 0.58 max(0, n·l)` of its colour. Faces
 turned away from the eye are culled.
 

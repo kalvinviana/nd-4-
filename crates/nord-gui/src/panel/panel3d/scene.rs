@@ -310,6 +310,12 @@ pub fn body(map: &PlateMap, eye: [f32; 3]) -> Vec<FlatTri> {
     out
 }
 
+/// How far a played key goes down, in world units.
+/// ASSUMED: 3 layout pixels, by eye (a visible dip, not the real 10 mm key travel).
+pub fn key_travel(layout: &BakedPanelLayout) -> f32 {
+    3.0 * WORLD_W / layout.chassis_px.width.max(1) as f32
+}
+
 /// Parts sorted far to near for the painter's algorithm.
 pub fn far_to_near(parts: &[Raised], pr: &Projector) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..parts.len()).collect();
@@ -393,6 +399,13 @@ mod tests {
             ..b
         };
         assert!(walls(&d, 3.0, eye).len() > 24);
+    }
+
+    #[test]
+    fn key_travel_is_three_layout_pixels() {
+        let layout: BakedPanelLayout = serde_json::from_str(BAKED_LAYOUT_JSON).unwrap();
+        let t = key_travel(&layout);
+        assert!((t - 3.0 * WORLD_W / 2632.0).abs() < 1e-4);
     }
 
     #[test]

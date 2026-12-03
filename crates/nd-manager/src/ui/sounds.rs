@@ -2,11 +2,11 @@
 //! saved backup will hold and the sound folder to add from. Logic lives in `sounds.rs` and
 //! `save::preview`; this file draws.
 
-use super::App;
-use eframe::egui::{self, Color32, ProgressBar, RichText};
-use nd_manager::library::stem;
-use nd_manager::save::Preview;
-use nd_manager::sounds::{gb, kind_of_entry, memory_of};
+use super::ManagerUi as App;
+use crate::library::stem;
+use crate::save::Preview;
+use crate::sounds::{gb, kind_of_entry, memory_of};
+use egui::{Color32, ProgressBar, RichText};
 use nord_core::cbin::SoundKind;
 use std::collections::HashMap;
 
@@ -48,7 +48,7 @@ impl App {
             .as_ref()
             .is_none_or(|(p, r, _)| p != plan || *r != root);
         if stale {
-            match nd_manager::save::preview(plan, &self.libs, self.folder.as_ref()) {
+            match crate::save::preview(plan, &self.libs, self.folder.as_ref()) {
                 Ok(pv) => self.preview_cache = Some((plan.clone(), root, pv)),
                 Err(e) => {
                     self.error = Some(e);
@@ -256,5 +256,6 @@ mod tests {
         );
         assert_eq!(icon(SoundKind::Piano), "🎹");
         assert!(used_by(&App::default()).is_empty());
+        let _ = gb(0);
     }
 }

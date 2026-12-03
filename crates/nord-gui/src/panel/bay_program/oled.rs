@@ -85,6 +85,22 @@ impl OledText {
     }
 }
 
+/// Longest bundle name shown after the place on the home screen title (13 px font, 174 px
+/// display). ASSUMED: by eye, `I:11` plus 11 characters fit the title row.
+const PACK_CHARS: usize = 11;
+
+/// Home title of a program: its place, plus the bundle name when it comes from a pack bank.
+pub fn title_with_pack(place: &str, pack: Option<&str>) -> String {
+    match pack.map(str::trim).filter(|p| !p.is_empty()) {
+        None => place.to_string(),
+        Some(p) if p.chars().count() > PACK_CHARS => {
+            let short: String = p.chars().take(PACK_CHARS - 1).collect();
+            format!("{place} {}…", short.trim_end())
+        }
+        Some(p) => format!("{place} {p}"),
+    }
+}
+
 /// Short layer name.
 pub fn layer_label(l: LayerId) -> &'static str {
     [
@@ -344,6 +360,20 @@ mod unit {
     fn layer_labels_follow_the_hardware_short_names() {
         assert_eq!(layer_label(LayerId::OrganA), "Org A");
         assert_eq!(layer_label(LayerId::SynthC), "Syn C");
+    }
+
+    #[test]
+    fn pack_programs_show_the_bundle_name_after_the_place() {
+        assert_eq!(title_with_pack("A:11", None), "A:11");
+        assert_eq!(title_with_pack("I:11", Some("  ")), "I:11");
+        assert_eq!(
+            title_with_pack("I:11", Some("EP Classics")),
+            "I:11 EP Classics"
+        );
+        assert_eq!(
+            title_with_pack("J:24", Some("Filipe Martins Bundle")),
+            "J:24 Filipe Mar…"
+        );
     }
 }
 

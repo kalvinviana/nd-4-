@@ -51,6 +51,17 @@ impl BackupLibraryState {
             })
     }
 
+    /// Place and bundle name of a program shown in a pack bank: `("I:11", "Filipe Martins")`.
+    pub fn pack_of(&self, entry: &str) -> Option<(String, String)> {
+        let place = self.pack_label_of(entry)?;
+        let bank = place.bytes().next()?.checked_sub(b'A')?;
+        let pack = self
+            .pack_banks
+            .iter()
+            .find(|p| (p.first..p.first + p.banks).contains(&bank))?;
+        Some((place, pack.label.clone()))
+    }
+
     /// The bundles shown as banks.
     pub fn pack_banks(&self) -> &[PackBank] {
         &self.pack_banks
@@ -279,8 +290,12 @@ mod tests {
             .clone();
         assert_eq!(lib.pack_label_of(&key).as_deref(), Some("I:11"));
         assert_eq!(lib.pack_label_of("Program/Bank A/Grand Lady.ns4p"), None);
+        let pack = lib.pack_banks()[0].label.clone();
+        assert_eq!(lib.pack_of(&key), Some(("I:11".to_string(), pack.clone())));
+        assert_eq!(lib.pack_of("Program/Bank A/Grand Lady.ns4p"), None);
         lib.load_program_entry(&key, &mut panel, &audio);
         assert_eq!(panel.prog_id, "I:11");
+        assert_eq!(panel.prog_pack.as_deref(), Some(pack.as_str()));
         assert_eq!(panel.program_ui.title, "Dusty");
         let reqs = panel.program_ui.take_requests();
         assert!(

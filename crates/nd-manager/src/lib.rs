@@ -4,14 +4,18 @@
 //! instrument, places programs from any open library into the banks of a base backup (copying
 //! the pianos and samples they use when the base lacks them), moves, renames and clears
 //! programs, saves the result as a new `.ns4b`, and exports chosen programs as a `.ns4pbundle`.
-//! The GUI (`main.rs`) is a thin layer over these modules; every operation is tested here.
+//! The screens (`ui`, feature `app`) are a thin layer over these modules, shared by the
+//! `gerenciador-nd` window and the emulator's single window; every operation is tested here.
 
 pub mod bundle;
+pub mod duplicates;
 pub mod library;
 pub mod plan;
 pub mod report;
 pub mod save;
 pub mod sounds;
+#[cfg(feature = "app")]
+pub mod ui;
 
 /// Banks of a Nord Stage 4 program library (`A..H`).
 /// VERIFIED: `bank_index` `0..7` in the `.ns4p` header; the Factory Restore fills A-F, G-H empty
