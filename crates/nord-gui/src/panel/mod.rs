@@ -59,6 +59,7 @@ mod organ_rewire_tests;
 mod organ_strip;
 mod organ_vib_matrix;
 mod organ_widgets;
+pub mod panel3d;
 pub mod panorama;
 #[cfg(test)]
 mod panorama_tests;
@@ -130,6 +131,11 @@ pub fn render_stage4_panel(ui: &mut Ui, state: &mut Stage4PanelState, audio_hand
     let ctx = ui.ctx().clone();
     // Before the shortcut handlers: it publishes whether the playing keys are claimed.
     computer_kb::drive(&ctx, state, audio_handle);
+    if state.use_baked_plate && state.panel_3d.on {
+        panel3d::render_panel_3d(ui, state, audio_handle);
+        return;
+    }
+    panel3d::leave(&ctx, state);
     if state.use_baked_plate {
         baked_view::render_baked_panel(ui, state, audio_handle);
         return;

@@ -31,6 +31,8 @@ struct CliArgs {
     initial_piano: Option<PathBuf>,
     initial_sample: Option<PathBuf>,
     firmware: nord_core::render_opts::FirmwareOptions,
+    /// `--view-3d [front|side|top]`: open in the 3D view (`panel/panel3d/`).
+    view_3d: Option<nord_gui::panel::panel3d::camera::Preset>,
 }
 
 fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> CliArgs {
@@ -55,6 +57,13 @@ fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> CliArgs {
                 } else {
                     parsed.initial_program = Some(PathBuf::from(path));
                 }
+            }
+        } else if arg == "--view-3d" {
+            use nord_gui::panel::panel3d::camera::Preset;
+            parsed.view_3d = Some(Preset::Front);
+            if let Some(p) = iter.clone().next().as_deref().and_then(Preset::parse) {
+                parsed.view_3d = Some(p);
+                iter.next();
             }
         } else if arg == "--backup" || arg == "-b" {
             if let Some(path) = iter.next() {
@@ -183,10 +192,14 @@ impl Stage4App {
         } else {
             nord_gui::text_scale::load(config_path.as_deref())
         };
-        let state = Stage4PanelState {
+        let mut state = Stage4PanelState {
             use_baked_plate: true,
             ..Default::default()
         };
+        if let Some(p) = cli.view_3d {
+            state.panel_3d.set_on(true);
+            state.panel_3d.camera = nord_gui::panel::panel3d::camera::Camera::preset(p);
+        }
 
         let mut app = Self {
             state,
@@ -361,6 +374,10 @@ impl eframe::App for Stage4App {
         }
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        nord_gui::panel::panel3d::rewrite_input(ctx, raw_input);
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         eprintln!("[Audio] {}", self.audio_handle.meter().snapshot().summary());
     }
@@ -504,10 +521,17 @@ impl eframe::App for Stage4App {
                                     self.debug_dialog
                                         .open_tab(nord_gui::debug_dialog::DebugTab::Guide);
                                 }
-                                nord_gui::panel::baked_zoom::bar_controls(
+                                nord_gui::panel::panel3d::bar_controls(
                                     ui,
-                                    &mut self.state.baked_zoom,
+                                    &mut self.state.panel_3d,
+                                    hw_pill,
                                 );
+                                if !self.state.panel_3d.on {
+                                    nord_gui::panel::baked_zoom::bar_controls(
+                                        ui,
+                                        &mut self.state.baked_zoom,
+                                    );
+                                }
                                 if self.shot.is_none()
                                     && nord_gui::text_scale::bar_controls(ui, &mut self.text_scale)
                                 {
@@ -1076,5 +1100,12 @@ mod tests {
         assert_eq!(parsed.screenshot_section, Some(nord_panel::Section::Synth));
         let bad = parse_cli_args(["x", "--screenshot-section", "nope"].map(String::from));
         assert_eq!(bad.screenshot_section, None);
+        use nord_gui::panel::panel3d::camera::Preset;
+        let v = parse_cli_args(["x", "--view-3d", "side", "a.ns4b"].map(String::from));
+        assert_eq!(v.view_3d, Some(Preset::Side));
+        assert_eq!(v.initial_backups, vec![PathBuf::from("a.ns4b")]);
+        let plain = parse_cli_args(["x", "--view-3d", "a.ns4b"].map(String::from));
+        assert_eq!(plain.view_3d, Some(Preset::Front));
+        assert_eq!(plain.initial_backups, vec![PathBuf::from("a.ns4b")]);
     }
 }
