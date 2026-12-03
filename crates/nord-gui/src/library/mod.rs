@@ -5,6 +5,8 @@
 //! heap allocations when hot-swapping instruments.
 
 mod banks;
+#[cfg(test)]
+mod bundle_tests;
 mod export;
 mod init_load;
 mod loaders;
