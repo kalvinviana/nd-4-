@@ -44,6 +44,13 @@ pub struct UserConfig {
     /// holds them. Absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_folder: Option<String>,
+    /// Audio output of the standalone app: driver, device, sample rate, buffer
+    /// (`user_config_audio`). Absent means the system default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::user_config_audio::AudioOutput::is_default"
+    )]
+    pub audio: crate::user_config_audio::AudioOutput,
 }
 
 /// A value that is not a non-negative whole number (`-5`, `150.5`, `"big"`, `null`) reads as absent,

@@ -7,7 +7,7 @@ use super::frame::{render_frame_to_f32, render_frame_to_i16};
 use super::meter::AudioMeter;
 use super::midi_ports::{midi_ports, pick_port, MidiChoice, MidiCtl, MidiPortsWorker};
 use super::{standalone_engine, AudioCommand, AudioHandle};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use nord_core::engine::TelemetryCell;
@@ -28,10 +28,16 @@ pub fn start_audio_and_midi(active_keys: Arc<[AtomicBool; 128]>) -> AudioHandle 
     let telemetry = handle.telemetry().cell();
     let meter = Arc::clone(handle.meter());
     let argv: Vec<String> = std::env::args().collect();
-    let buffer = buffer_frames_from_args(&argv);
+    // The saved choice of the Configurações page; `--audio-buffer` still wins for the buffer.
+    let mut choice = nord_core::user_config::default_config_path()
+        .map(|p| nord_core::user_config::load_or_default(&p).audio)
+        .unwrap_or_default();
+    choice.buffer = buffer_frames_from_args(&argv).or(choice.buffer);
     let boost = !argv.iter().any(|a| a == "--no-thread-boost");
     std::thread::spawn(move || {
-        run_cpal_audio(audio_rx, control, to_audio, telemetry, meter, buffer, boost);
+        run_cpal_audio(
+            audio_rx, control, to_audio, telemetry, meter, &choice, boost,
+        );
     });
 
     // 2. Spawn MIDI In Listener
@@ -50,23 +56,20 @@ fn run_cpal_audio(
     to_audio: Sender<AudioCommand>,
     telemetry: Arc<TelemetryCell>,
     meter: Arc<AudioMeter>,
-    buffer_frames: Option<u32>,
+    choice: &nord_core::user_config_audio::AudioOutput,
     boost: bool,
 ) {
+    let buffer_frames = choice.buffer;
     let bin = super::garbage::spawn_reaper();
-    let host = cpal::default_host();
-    let device = match host.default_output_device() {
-        Some(d) => d,
-        None => {
-            eprintln!("[Audio] No default audio output device found.");
-            return;
+    let (device, config) = match super::devices::open_output(choice) {
+        Ok((d, c, notes)) => {
+            for n in notes {
+                eprintln!("[Audio] {n}");
+            }
+            (d, c)
         }
-    };
-
-    let config = match device.default_output_config() {
-        Ok(c) => c,
         Err(e) => {
-            eprintln!("[Audio] Failed to get default output config: {}", e);
+            eprintln!("[Audio] {e}");
             return;
         }
     };
@@ -79,7 +82,7 @@ fn run_cpal_audio(
         sample_rate as u32,
         config.sample_format(),
         match buffer_frames {
-            Some(n) => format!("{n} frames (--audio-buffer)"),
+            Some(n) => format!("{n} frames (--audio-buffer or settings)"),
             None => format!("driver default (supported {:?})", config.buffer_size()),
         }
     );

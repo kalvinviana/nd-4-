@@ -54,3 +54,4 @@ pub mod synth_tables;
 pub mod synth_types;
 pub mod synth_wavetable;
 pub mod user_config;
+pub mod user_config_audio;

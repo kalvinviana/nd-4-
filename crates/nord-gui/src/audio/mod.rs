@@ -9,6 +9,8 @@ mod buffer;
 mod callback;
 mod command;
 pub mod control;
+#[cfg(feature = "app")]
+pub mod devices;
 mod edits;
 mod frame;
 pub mod garbage;

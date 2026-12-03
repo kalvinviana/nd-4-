@@ -6,6 +6,7 @@ Each decision records **Context, Decision, Why, Alternatives, Impact**, plus **S
 
 | # | Date | Decision | Status |
 |---|---|---|---|
+| [D277](#d277-the-app-opens-in-a-normal-framed-window-and-the-audio-output-is-chosen-on-a-settings-screen-asio-is-a-separate-windows-build) | 2026-12-03 | The app opens in a normal framed window and the audio output is chosen on a settings screen; ASIO is a separate Windows build | accepted |
 | [D276](#d276-the-synth-stage-unit-is-1000-at-2f-and-the-ladder24-cutoff-law-is-the-linear-ramp-position-default-on---no-synth-ladder-law-opts-out) | 2026-12-01 | The synth stage unit is 1.000 at 2F; the Ladder24 cutoff is the firmware ramp position, default on (`--no-synth-ladder-law` opts out), accepted by the owner |
 | [D275](#d275-the-sy-and-smp-chips-pace-the-arm-message-pairs-by-default---fifo-pace-1-proposed-the-golden-silence-has-another-cause) | 2026-12-01 | The SY and SMP chips pace the ARM message pairs by default (`--fifo-pace 1`); accepted, the golden silence has another cause | accepted |
 | [D274](#d274-the-sy1sy2-fifo-index-word-carries-the-0x80000-isr-bias-by-default) | 2026-11-30 | The SY1SY2 FIFO index word carries the 0x80000 ISR bias by default | proposed |
@@ -2886,6 +2887,16 @@ The rate matches in all three; the score of the clock word is better than flag o
 - **Why:** The only report we have for #629 is the host's dialog. A panic hook cannot see an access violation, and after the DLL is unloaded no code of ours runs, so a report from this crate could not have diagnosed it. Catching it would need a process-wide structured exception handler inside a host we do not own, which also sees other plugins' crashes: rejected on privacy and safety grounds. No other user-reported crash is on record as a panic, so the benefit of a panic report is unmeasured.
 - **Alternatives:** (a) panic hook now (cheap, but no reported case and it would not have helped #629); (b) vectored exception handler writing module and offset (the only thing that would have named the address, rejected above); (c) automatic upload (rejected: nothing leaves the machine without an explicit opt-in, and no service exists).
 - **Impact:** None in code. Revisit when a user reports a panic, or when a crash is reproduced that a local file would have explained.
+
+### D277. The app opens in a normal framed window and the audio output is chosen on a settings screen; ASIO is a separate Windows build
+
+- **Status:** accepted 2026-12-03
+- **Decided by:** the fork owner (kalvinviana): "colocar o programa dentro de uma janela", settings page with a category for the audio interface and its driver, ASIO wanted
+- **Context:** The window was a frameless transparent strip sized to the plate (1760 x 436) with its own buttons; the manager screens did not fit it. The audio thread always opened the default device of the default driver; only `--audio-buffer` changed anything.
+- **Decision:** (1) Framed, resizable window by default (1600 x 820), `--borderless` keeps the old one. (2) A CONFIGURAÇÕES screen with categories; its Áudio page saves driver, device, rate and buffer in `config.json` `audio` and reopens the program to apply. (3) ASIO through cpal's `asio` feature in a manual Windows workflow only (`--features cpal/asio`).
+- **Why:** a normal window is what a desktop user expects and holds every screen; reopening is the only way to change the device without rebuilding the engine on the audio thread; the ASIO SDK needs MSVC, libclang and a download at build time, which the cross-compile and the `--all-features` CI jobs must not depend on.
+- **Alternatives:** (a) switch the stream live: needs the engine and its loaded sounds moved to a new callback (TD-12 shadow), larger change. (b) a crate feature `asio`: `--all-features` CI and the licence report would pull the SDK on Windows. (c) WASAPI exclusive mode: not offered by cpal 0.15, left out.
+- **Impact:** `crates/nord-core/src/user_config_audio.rs`, `user_config.rs` field `audio`; `crates/nord-gui/src/audio/{devices.rs,io.rs}`, `src/settings/`, `src/shell.rs`, `src/main.rs`; `.github/workflows/windows-asio.yml`; spec [settings](specs/settings.md).
 
 ### D276. The synth stage unit is 1.000 at 2F and the Ladder24 cutoff law is the linear ramp position, default on (`--no-synth-ladder-law` opts out)
 
