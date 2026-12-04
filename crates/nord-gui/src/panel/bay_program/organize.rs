@@ -15,7 +15,11 @@ use super::catalog::display_name;
 use super::oled::OledText;
 use super::oled_icons::ICON_LIST;
 use super::oled_lists::{entry_text, window_start, LIST_ROWS};
-use super::store::{ProgLoc, UserLibrary, UserProgram, TOTAL};
+use super::store::{ProgLoc, UserLibrary, UserProgram, MAX_BANKS, PER_BANK, TOTAL};
+
+/// Every location the archive map may hold: the instrument's banks plus the pack banks (Organize
+/// itself only ever shows and moves the first [`TOTAL`]).
+const MAX_TOTAL: u16 = MAX_BANKS as u16 * PER_BANK;
 use crate::audio::AudioCommand;
 use crate::panel::ui_state::ProgramUi;
 use nord_core::library_ops::{OrganizeOp, OrganizeUndo};
@@ -53,8 +57,11 @@ impl UserLibrary {
     /// Records which archive entry sits at which location (`flat index, entry path`). Returns
     /// `true` when the layout changed; Undo history is dropped then.
     pub fn set_factory(&mut self, slots: &[(u16, String)]) -> bool {
-        let new: std::collections::BTreeMap<u16, String> =
-            slots.iter().filter(|(i, _)| *i < TOTAL).cloned().collect();
+        let new: std::collections::BTreeMap<u16, String> = slots
+            .iter()
+            .filter(|(i, _)| *i < MAX_TOTAL)
+            .cloned()
+            .collect();
         let changed = new != self.factory;
         self.factory = new;
         changed

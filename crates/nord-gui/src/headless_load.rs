@@ -11,7 +11,7 @@ use crate::panel::Stage4PanelState;
 
 /// Location asked for on the command line, `None` when `spec` is a file path or malformed.
 pub fn parse_slot(spec: &str) -> Option<ProgLoc> {
-    ProgLoc::parse(spec.trim())
+    ProgLoc::parse_any(spec.trim())
 }
 
 /// The location still to load.
@@ -71,7 +71,9 @@ mod tests {
         );
         assert!(parse_slot("x/prog.ns4p").is_none());
         assert!(parse_slot("A:19").is_none(), "button 9 does not exist");
-        assert!(parse_slot("I:11").is_none(), "bank I does not exist");
+        // Pack banks open after start-up, so I..Z are accepted here.
+        assert_eq!(parse_slot("I:11").map(|l| l.index()), Some(8 * 64));
+        assert!(parse_slot("[:11").is_none(), "past Z");
     }
 
     #[test]

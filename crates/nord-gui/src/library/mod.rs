@@ -5,15 +5,20 @@
 //! heap allocations when hot-swapping instruments.
 
 mod banks;
+#[cfg(test)]
+mod bundle_tests;
+mod catalog_folder;
 mod export;
 mod init_load;
 mod loaders;
+pub mod packs;
 mod piano_bridge;
 mod piano_catalog;
 mod poll;
 mod preset_export;
 mod preset_load;
 mod program;
+pub mod sound_folder;
 #[cfg(test)]
 mod support;
 mod ui;
@@ -38,6 +43,8 @@ pub enum BackupTab {
     Programs,
     Pianos,
     Samples,
+    /// Loose `.npno` / `.nsmp4` files of the user's sound folder (`sound_folder.rs`).
+    Folder,
 }
 
 #[derive(Debug)]
@@ -85,6 +92,16 @@ pub struct BackupLibraryState {
     pub pending_jobs: usize,
     /// The file dialog opened by Browse, while it is open (`file_picker`).
     pending_pick: Option<crate::file_picker::PendingPick>,
+    /// The folder dialog of the Sound folder tab, while it is open.
+    pending_folder_pick: Option<crate::file_picker::PendingPick>,
+    /// The indexed sound folder (`sound_folder.rs`): listed in its tab and used for the sounds
+    /// a program's banks lack.
+    sound_folder: Option<nord_core::cbin::SoundFolder>,
+    /// Folder sounds listed in the catalog: key -> file, and back (`catalog_folder.rs`).
+    folder_keys: std::collections::HashMap<String, PathBuf>,
+    folder_paths: std::collections::HashMap<PathBuf, String>,
+    /// Bundles shown as read-only banks after `H` (`packs.rs`).
+    pack_banks: Vec<packs::PackBank>,
     /// Firmware messages for the Program OLED raised by loads (`Piano not found`, ...); the panel
     /// poll turns them into toasts.
     notices: Vec<FwMessage>,
@@ -145,6 +162,11 @@ impl BackupLibraryState {
             merge_into_program: false,
             pending_jobs: 0,
             pending_pick: None,
+            pending_folder_pick: None,
+            sound_folder: None,
+            folder_keys: std::collections::HashMap::new(),
+            folder_paths: std::collections::HashMap::new(),
+            pack_banks: Vec::new(),
             notices: Vec::new(),
             status_message: "No .ns4b backup loaded".to_string(),
             error_message: None,
@@ -269,6 +291,10 @@ impl BackupLibraryState {
         self.pianos = pianos;
         self.piano_types = piano_types;
         self.samples = samples;
+        self.folder_keys.clear();
+        self.folder_paths.clear();
+        self.pack_banks.clear();
+        self.list_folder_sounds();
         self.reap_retired_sounds();
         Ok(())
     }

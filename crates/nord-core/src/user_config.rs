@@ -39,6 +39,11 @@ pub struct UserConfig {
         deserialize_with = "lenient_percent"
     )]
     pub text_scale_percent: Option<u32>,
+    /// Folder of loose `.npno` / `.nsmp4` files the front ends index as a sound source
+    /// (`cbin::sound_folder`): programs find their pianos and samples there when no open library
+    /// holds them. Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_folder: Option<String>,
 }
 
 /// A value that is not a non-negative whole number (`-5`, `150.5`, `"big"`, `null`) reads as absent,
@@ -130,6 +135,14 @@ pub fn saved_default(env: Option<&str>, config: &Path) -> Result<Option<PathBuf>
 pub fn saved_library(config: &Path) -> Result<Option<PathBuf>, String> {
     Ok(load(config)?
         .library_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from))
+}
+
+/// The saved sound folder (`sound_folder`), or `Ok(None)` when nothing is saved.
+pub fn saved_sound_folder(config: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(load(config)?
+        .sound_folder
         .filter(|p| !p.trim().is_empty())
         .map(PathBuf::from))
 }
@@ -231,6 +244,25 @@ mod tests {
             Some(PathBuf::from("/home/u/.config/ns4/config.json"))
         );
         assert_eq!(p(false, false, None, None, None), None);
+    }
+
+    #[test]
+    fn the_sound_folder_is_kept_next_to_the_other_settings() {
+        let p = tmp("sf");
+        assert_eq!(saved_sound_folder(&p).ok().flatten(), None);
+        update(&p, |c| c.text_scale_percent = Some(150)).unwrap();
+        update(&p, |c| {
+            c.sound_folder = Some("C:/Users/k/Desktop/NORD".into())
+        })
+        .unwrap();
+        assert_eq!(
+            saved_sound_folder(&p).unwrap(),
+            Some(PathBuf::from("C:/Users/k/Desktop/NORD"))
+        );
+        assert_eq!(load(&p).unwrap().text_scale_percent, Some(150));
+        update(&p, |c| c.sound_folder = Some("  ".into())).unwrap();
+        assert_eq!(saved_sound_folder(&p).unwrap(), None, "blank reads as none");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap().parent().unwrap());
     }
 
     #[test]
