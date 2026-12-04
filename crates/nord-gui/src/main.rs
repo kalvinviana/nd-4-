@@ -67,7 +67,7 @@ fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> CliArgs {
             let lower = arg.to_ascii_lowercase();
             if lower.ends_with(".ns4p") {
                 parsed.initial_program = Some(PathBuf::from(arg));
-            } else if lower.ends_with(".ns4b") {
+            } else if nord_gui::file_picker::is_library_path(Path::new(&lower)) {
                 parsed.initial_backups.push(PathBuf::from(arg));
             } else if lower.ends_with(".npno") {
                 parsed.initial_piano = Some(PathBuf::from(arg));
@@ -223,6 +223,18 @@ impl Stage4App {
                 eprintln!("[GUI] Could not read program file: {}", path.display());
             }
         }
+        // The sound folder chosen in the library drawer (`library/sound_folder.rs`), indexed again.
+        if app.shot.is_none() {
+            if let Some(Ok(Some(folder))) = app
+                .config_path
+                .as_deref()
+                .map(nord_core::user_config::saved_sound_folder)
+            {
+                if let Err(e) = app.library.set_sound_folder(&folder) {
+                    app_log(&format!("start: sound folder {}: {e}", folder.display()));
+                }
+            }
+        }
         let explicit = !cli.initial_backups.is_empty();
         let saved = saved_library();
         app_log(&format!(
@@ -352,7 +364,8 @@ impl eframe::App for Stage4App {
             self.frame_count = 1; // a screenshot waits for the program to be loaded
         }
 
-        // Handle drag and drop of .ns4p, .ns4b, .npno, and .nsmp4 files
+        // Handle drag and drop of .ns4p, .npno and .nsmp4 files and of the libraries
+        // (.ns4b, .ns4pbundle and the other Nord bundles: file_picker::LIBRARY_EXTS)
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for file in dropped {
             if let Some(path) = &file.path {
@@ -361,7 +374,7 @@ impl eframe::App for Stage4App {
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_ascii_lowercase());
                 match ext.as_deref() {
-                    Some("ns4b") => {
+                    Some(e) if nord_gui::file_picker::is_library_ext(e) => {
                         self.library
                             .open_backup_in_settings(path, &mut self.debug_dialog);
                     }
@@ -902,6 +915,25 @@ mod tests {
         assert!(lines[1].ends_with("] second"));
         std::fs::remove_dir_all(&dir).ok();
         app_log_to(&dir.join("missing").join("app.log"), "dropped"); // no parent: ignored
+    }
+
+    #[test]
+    fn a_nord_bundle_on_the_command_line_opens_as_a_library() {
+        let args = [
+            "nd-matrix-1",
+            "C:/Sons/Lo-Fi Collection.ns4pbundle",
+            "x.NS4B",
+            "y.ns4p",
+        ];
+        let parsed = parse_cli_args(args.iter().map(|s| s.to_string()));
+        assert_eq!(
+            parsed.initial_backups,
+            vec![
+                PathBuf::from("C:/Sons/Lo-Fi Collection.ns4pbundle"),
+                PathBuf::from("x.NS4B")
+            ]
+        );
+        assert_eq!(parsed.initial_program, Some(PathBuf::from("y.ns4p")));
     }
 
     #[test]
