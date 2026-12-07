@@ -158,6 +158,11 @@ impl SynthLayer {
             sample_step,
             sample_lp_state: 0.0,
             sample_lp_state_right: 0.0,
+            analog_cents: 0.0,
+            analog_walk: 0.0,
+            analog_walk_vel: 0.0,
+            analog_cut_semi: 0.0,
+            analog_seed: self.voices[idx].analog_seed,
         };
     }
 

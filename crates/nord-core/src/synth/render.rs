@@ -199,9 +199,26 @@ impl SynthLayer {
             0.0
         };
 
+        let analog = self.analog_drift.clamp(0.0, 1.0);
         for v in &mut self.voices {
             if !v.active {
                 continue;
+            }
+            // KV analog character: a fresh note draws its own offsets (age 0 = just triggered).
+            if analog > 0.0 && v.age_sec == 0.0 {
+                let mut r = self.analog_rng;
+                let mut next = || {
+                    r ^= r << 13;
+                    r ^= r >> 17;
+                    r ^= r << 5;
+                    (r as f32 / u32::MAX as f32) * 2.0 - 1.0
+                };
+                v.analog_cents = next() * 3.0;
+                v.analog_cut_semi = next() * 0.7;
+                v.analog_walk = next() * 1.5;
+                v.analog_walk_vel = 0.0;
+                v.analog_seed = (r | 1).wrapping_mul(2_654_435_761) | 1;
+                self.analog_rng = r;
             }
 
             // Envelope advance (OS v1.66 hardware floors: 0.5 ms attack, 3.0 ms decay/release, >=44 s decay = Hold)
@@ -352,7 +369,23 @@ impl SynthLayer {
                 v.mod_env * fenv_peak
             };
 
-            let eff_freq = v.freq_hz * pitch_mod * env_pitch * vib_pitch;
+            let drift = if analog > 0.0 {
+                // slow wander: random acceleration, leaky so it stays within a few cents
+                let mut x = v.analog_seed;
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                v.analog_seed = x;
+                let n = (x as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                v.analog_walk_vel += (n * 0.02 - v.analog_walk_vel * 0.0004) * 48_000.0 * inv_fs;
+                v.analog_walk_vel = v.analog_walk_vel.clamp(-0.05, 0.05);
+                v.analog_walk += (v.analog_walk_vel * 0.002 - v.analog_walk * 0.00002) * 48_000.0 * inv_fs;
+                v.analog_walk = v.analog_walk.clamp(-4.0, 4.0);
+                2.0f32.powf(analog * (v.analog_cents + v.analog_walk) / 1200.0)
+            } else {
+                1.0
+            };
+            let eff_freq = v.freq_hz * pitch_mod * env_pitch * vib_pitch * drift;
             let dt = (eff_freq * inv_fs).clamp(1e-5, 0.49);
             let t = v.phase;
 
@@ -543,6 +576,11 @@ impl SynthLayer {
                 )
             } else {
                 base_cutoff
+            };
+            let voice_cutoff = if analog > 0.0 {
+                voice_cutoff * 2.0f32.powf(analog * v.analog_cut_semi / 12.0)
+            } else {
+                voice_cutoff
             }
             .clamp(14.0, 0.48 * self.sample_rate);
 

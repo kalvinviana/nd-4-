@@ -523,6 +523,10 @@ pub struct SynthLayer {
     sinc_kernels: Arc<crate::sinc::SincKernelSet>,
 
     // 16 Polyphonic Voices
+    /// KV analog character `0..=1` (default `0.0` = exact no-op): every note gets its own small
+    /// tuning and cutoff offset and a slow pitch wander, like the voice cards of an analog poly.
+    pub analog_drift: f32,
+    analog_rng: u32,
     voices: [SynthVoice; MAX_SYNTH_VOICES],
 }
 
@@ -675,6 +679,8 @@ impl SynthLayer {
             sample_sound: None,
             sinc_kernels: sample_osc::shared_sinc_kernels(),
 
+            analog_drift: 0.0,
+            analog_rng: 0x2545_F491,
             voices: [SynthVoice::default(); MAX_SYNTH_VOICES],
         }
     }

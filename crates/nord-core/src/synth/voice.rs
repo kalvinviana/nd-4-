@@ -53,6 +53,13 @@ pub struct SynthVoice {
     pub sample_step: f64,
     pub sample_lp_state: f32,
     pub sample_lp_state_right: f32,
+    /// KV analog character (`SynthLayer::analog_drift`): fixed per-note pitch offset (cents),
+    /// slow pitch wander (cents), its velocity, and the per-note cutoff offset (semitones).
+    pub analog_cents: f32,
+    pub analog_walk: f32,
+    pub analog_walk_vel: f32,
+    pub analog_cut_semi: f32,
+    pub analog_seed: u32,
 }
 
 impl Default for SynthVoice {
@@ -94,6 +101,11 @@ impl Default for SynthVoice {
             sample_step: 1.0,
             sample_lp_state: 0.0,
             sample_lp_state_right: 0.0,
+            analog_cents: 0.0,
+            analog_walk: 0.0,
+            analog_walk_vel: 0.0,
+            analog_cut_semi: 0.0,
+            analog_seed: 0x9E37_79B9,
         }
     }
 }
