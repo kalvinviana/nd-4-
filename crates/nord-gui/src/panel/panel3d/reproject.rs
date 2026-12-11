@@ -151,7 +151,7 @@ pub fn split(
             continue;
         };
         let is_plate = plate_tex.contains(&mesh.texture_id);
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let vs = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
             let centroid = Pos2::new(
                 (vs[0].pos.x + vs[1].pos.x + vs[2].pos.x) / 3.0,
