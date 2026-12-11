@@ -201,6 +201,7 @@ Mod 1 / Mod 2 controls send only the edit they own (`bay_effects/mod_touch.rs`):
 | `--b3-tail on\|off` (Organ: B3 tail) | B3 processor-tail response (`docs/research/b3-vox-video-gap.md`) | EMPIRICAL |
 | `--rotary-drive engine\|unity\|scaled` (Organ: Rotary drive) | `tanh(g x)`, `tanh(g x)/g`, or drive/10 (`docs/research/b3-rotary.md`) | EMPIRICAL |
 | `--b3-bass-processor on\|off` (Organ: B3 Bass processor) | B3 Bass key stage (generator weights, window words, line gain of `0x122296`); replaces the B3 tail | MIXED |
+| `--b3-processor on\|off` (Organ: B3 processor) | B3 key stage on the firmware processor `0x121E2B` (generator weights, window words per footage); replaces the B3 tail | MIXED |
 | `--farfisa-processor on\|off` (Organ: Farfisa processor) | Key-down weights and line gain of the Farfisa processor `0x122B85` (Farfisa wheels source; partial) | ASSUMED |
 | `--leslie firmware\|engine` (Organ: Leslie) | Firmware Leslie processor instead of the engine rotary (`docs/research/fx-leslie.md`) | MIXED (routine VERIFIED, ring EMPIRICAL) |
 | `--leslie-ring firmware\|advance\|frozen` (Organ: Ring) | History ring pointers of the firmware Leslie: advance (default), booted pass routine, first oracle state | EMPIRICAL |
@@ -222,7 +223,7 @@ Mod 1 / Mod 2 controls send only the edit they own (`bay_effects/mod_touch.rs`):
 | `--firmware-piano-level` / `--legacy-piano-level` (Piano: Level) | Firmware velocity level law for `.npno` (default on); legacy is the touch curve (`piano-engine.md`) | VERIFIED |
 | `--piano-slew-fw` (Piano: SMP gain slew) | `.npno` voices use the firmware slew: hold gain 0.21875 x level with a 2 to 5 s decay, 44 ms release, no extra voice (opt-in; the rate table is EMPIRICAL) | MIXED |
 | `--firmware-piano-chain` (Piano: FX path scale) | Sample path scaled 0.7464, the verified FX receiver path (engine unit = DAC fraction ASSUMED; Velvet Grand clip +10 to +12 dB over) | MIXED |
-| `--firmware-piano-layer-law` (Piano: Layer law) | Piano layer fader follows `(v / 127)^2` | ASSUMED |
+| `--firmware-piano-layer-law` (Piano: Layer law, default since D281; `--legacy-piano-layer-law` opts out) | Piano layer fader follows `(v / 127)^2` | VERIFIED |
 | `--firmware-piano-touch` / `--legacy-piano-touch` (Piano: Touch curves) | KB TOUCH plays the firmware velocity curves (ids 10 / 11 / 13, VERIFIED by ARM run); the Touch bits of every factory program equal the firmware recall (D165); on by default since D165 (owner approval), no Heavy or Light hardware clip, sounds without a level model scale the Medium response (ASSUMED); `--legacy-piano-touch` plays Medium | MIXED |
 | `--firmware-piano-bus` (Piano: SMP bus scale) | Sample path scaled 0.5 instead of 0.55 (Q31 receiver convention) | ASSUMED |
 | `--firmware-piano-chain` (Piano: FX path scale) | Sample path scaled 0.7464, the verified FX receiver path (engine unit = DAC fraction ASSUMED; Velvet Grand clip +10 to +12 dB over) | MIXED |

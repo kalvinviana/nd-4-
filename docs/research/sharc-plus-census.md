@@ -48,20 +48,75 @@ Left open by the probes (all outside the firmware): FEXT / FDEP / OR FDEP with l
 The mask differences that dominated the smoke run (STKYx, STKYy, ASTATy) are all gone once the SHARC+ masks of [sharc-plus](sharc-plus.md) are applied: **no remaining case differs in ASTATy/STKYx/STKYy for a mask reason** (groups 1, 3, 7 touch those registers through new behaviour, not through the write masks).
 
 ## Which differences can reach firmware
-`census_freq.py` (65,343 occurrences, 8,970 distinct, 6 core sections; sites in [sharc-census-diff](sharc-census-diff.md)) was **not** rerun against these 88 shapes in this session. Counts per group in the firmware, and whether any site runs in a real pass (`NS4_SITE_HITS`), are open (Follow-ups). Group 1 has 219 of the 320 cases and 38 shapes, so it is the one to size first.
+Checked 2026-12-04 (bean `ns4-ibvi`). Static count: `python docs/research/sharc-seq/census_freq.py IMG --plus --sites DIR` over the same 65,343 tiled occurrences (8,970 distinct) of the six core sections of FX, PNO and ORG (SY1SY2 and SMP are ADSP-21489 and not part of this census); the 88 keys are in `plus_census_shapes.txt` (ADI text, immediates as `#`, group per the table above). An **exact** shape is the key itself; the **rule class** of a group is every firmware instruction the SHARC+ rule can reach (group 1: a multiplier compute plus another compute with a DM and a PM access; group 3: `I7`/`I15 = MODIFY`; group 6: `LSHIFT`/`ASHIFT`/`FEXT` with an immediate; group 7: `STKYx/y = DM(..)`). Dynamic count: `NS4_SITE_HITS` (interpreter only, which is what every `sharc_plus` core runs since the 2026-11-30 guard) over the class and exact sites, merged per core by the largest count per site (`census_site_hits.py`).
+
+Sections: the FX core 1 and core 2 sections and the ORG core 1, ORG core 2 and PNO core 2 sections are copies of one code block each (same counts, same pcs), so "occurrences" below count each copy; **distinct code is FX (16 group-1 sites), PNO core 1 (49) and the shared ORG/PNO core 2 block (5)**.
+
+| # | Group | Shapes | In the images | Executed in a run | Exact occurrences (FX / PNO core 1 / ORG+PNO core 2 block, per copy) | Class occurrences | Class sites that ran |
+|---|---|---|---|---|---|---|---|
+| 1 | Multiplier + ALU + two memory accesses | 38 | 38 | **12** | 16 / 49 / 5 | 96 (= exact) | **22 of 49 on PNO core 1** |
+| 2 | Float multiply, NaN operands | 31 | 31 | 5 | 48 / 35 / 21 | 13,818 (not counted dynamically) | exact: 3 of 35 (PNO core 1), 9 of 21 (shared block) |
+| 3 | `I7 = MODIFY` | 8 | 8 | 2 | 25 / 8 / 15 | 132 | 3 or 4 of 24 or 25 (FX), 2 of 8 (PNO core 1), 0 of 25 (shared block) |
+| 4 | MR read in SIMD (harness artefact) | 7 | 5 | 1 | 0 / 1 / 8 | 79 | 7 of 7 on PNO core 1 (the `MR1F` sequence of D156, ASTAT not affected) |
+| 5 | `r6 = dm(0x183, i7)` (harness artefact) | 1 | 1 | 1 | 0 / 0 / 4 | 0 | 1 of 4 |
+| 6 | Conditional shifter immediate | 2 | 2 | 0 | 0 / 0 / 1 + 1 | 877 (immediate forms) | 42 of 263 (shared block), 2 of 20 (PNO core 1), 0 of 34 (FX); **0 of the 174 `LSHIFT`/`ASHIFT` immediates have the changed count form** |
+| 7 | `STKYx = DM (LW)` | 1 | **0** | 0 | 0 | 3 (plain loads, shared block) | 0 of 1 |
+| | **Total** | **88** | **85** | **21** | | | |
+
+Classification of the 88 shapes: **3 never in the images** (group 4: `r4 = MRF + r1*r3 (ssf)` and `MRF = MRF + r1*r2 (ssf)`; group 7: `STKYx = DM (LW)`), **64 in the images and never executed** by any run below (group 1: 26, group 2: 26, group 3: 6, group 4: 4, group 6: 2), **21 executed in a real pass** (group 1: 12, group 2: 5, group 3: 2, group 4: 1, group 5: 1).
+
+Runs behind the dynamic column (binaries built from this branch, `NS4_SITE_HITS` set to the sites of the core; all exit 0):
+
+| Core | Run | Passes | Group sites that ran |
+|---|---|---|---|
+| PNO core 1 | `sharc-pass` with the boot script `pno_core1.script` | 1,500 | 62 sites of the list ran; group 1: 22 sites, **1,208 executions per pass**, group 2: 3 sites (47 per pass), group 3: 2 sites (1.7 per pass), group 4: 1 site (once per pass) |
+| PNO core 1 | `sharc-sys --pno`, same script | 316 | same 62 sites, same 22 group-1 sites |
+| PNO core 1, 2 and ORG core 1, 2 | `lle_engine_run` per chip (ARM0 boot, boot log, volume, three notes, 24,000 ticks), one core loaded | n/a (24,000 ARM ticks) | PNO core 1: same 62 sites; core 2 and ORG: 132 sites each |
+| PNO core 2, ORG core 2 | `sharc-sys` with `pno_core2.script` / `org_core2.script` | 416 | 131 sites (the shared block) |
+| FX core 1, core 2 | `sharc-fxlive`, boot script, 3,000 passes (2,500 lead) | 3,000 | 5 and 4 sites: only group 3 (`I7 = MODIFY(I7, M3/M5)`, 3 to 4 sites) and one group-2 class site ran |
+
+Findings:
+* **Group 1 is the only group whose firmware use is large and on the audio path.** All 38 shapes occur (96 occurrences), 22 of the 49 PNO core 1 occurrences run on every pass (1,208 executions per pass; 25.9 million in the 24,000-tick engine run). Before the fix the model restored MN MV MU MI and STKY 6..9 after those instructions and the simulator does not. Whether later code reads those bits was not traced, so an audible effect of the old behaviour is neither shown nor excluded; the interpreter now matches the simulator.
+* Group 2 (NaN operands) is reached by 5 shapes (PNO core 1: 3 sites, shared block: 9 sites per copy). Whether an operand is a NaN is data, not counted here; the 195,309 and 1,008,023 executions are upper bounds.
+* Group 3 runs in FX (3 to 4 sites) and PNO core 1 (2 sites). The flag only differs when `L7 = 0` (or `L15 = 0`); the register content was not recorded.
+* Group 6 is dead in the executed code: no firmware `LSHIFT`/`ASHIFT` immediate has a positive low byte with bits 8..11 set (0 of 174 distinct), and the two exact conditional `LSHIFT`/`FEXT` sites of the shared block did not run (416 passes plus the engine runs). Group 7 has no `STKYx/y = DM (LW)` in any image; the 3 plain `STKYx/y = DM` loads of the shared block did not run.
+* Groups 4 and 5 are harness artefacts and need no model change; the PNO `MR1F` sequence runs every pass and matches (D156).
+* **Not covered:** FX ran only its idle pass (no stage installed by the boot script, OQ38), so the 16 FX group-1 sites and the FX Mod 1/Mod 2 forms are unmeasured; the shared ORG/PNO core 2 block ran with no keys, so its 5 group-1 sites and the conditional shifter sites did not run; ORG core 1 was run only by the engine (idle); no recalled program drives the passes (the engine run is silent: host peak 0, no `.ns4p` loaded). The "never executed" classes mean "not executed by these runs", not "unreachable".
+
+Model status for the executed shapes: the interpreter of a `sharc_plus` core matches the simulator on all 295 non-artefact census cases (`census_regress.rs`), so for the 21 executed shapes the model already equals the simulator. The JIT, AOT and uop engines do not carry the rules and run the interpreter on `sharc_plus` cores (guard of 2026-11-30). The port (bean `ns4-nide`) therefore needs group 1 first (22 sites, every PNO core 1 pass), then group 3 (I7 flags, 5 sites in FX and PNO core 1); groups 2 (NaN sign, data dependent), 6 and 7 are not reached by a pass run so far.
 
 ## Implications
-* The 21489 verification does not carry over to SHARC+ for group 1 and group 6: on FX, PNO and ORG the dual-memory multiplier-plus-ALU form updates MN MV MU MI and STKY bits 7..9, and `LSHIFT`/`ASHIFT` immediates with a positive low byte and bits 8..11 set shift by 32 or more. The model now has the SHARC+ behaviour for both; the groups were found by random states, so the firmware sites that execute them are still unsized (follow-up 1).
+* The 21489 verification does not carry over to SHARC+ for group 1 and group 6: on FX, PNO and ORG the dual-memory multiplier-plus-ALU form updates MN MV MU MI and STKY bits 7..9, and `LSHIFT`/`ASHIFT` immediates with a positive low byte and bits 8..11 set shift by 32 or more. The model now has the SHARC+ behaviour for both; the groups were found by random states, so the firmware sites that execute them were sized on 2026-12-04 (below): group 1 runs 22 sites per PNO core 1 pass, group 6 and 7 do not run.
 * The PNO bank routine `0x122620` and the 40-case routine runs of [sharc-routine-diff](sharc-routine-diff.md) stayed bit-exact because they do not use these forms with flags that later code reads.
 * Groups 2, 3 and 4 are single-bit or NaN-payload differences; nothing here shows a wrong audio sample. No audio output is claimed to change, and none was measured.
 * Model changes (all gated on `Core::sharc_plus`, so the 21489 rules and their fixtures are untouched): `dualmove.rs`, `float_mul.rs` (`mul_plus`), `dag.rs` + `dag_modes.rs` (CB7S/CB15S with `L = 0`, `modify_to`), `moves.rs` (system-register loads), `shifter.rs` (`shift_imm_params_for`, bit 22). `shifter.rs` was split into `shifter/mod.rs` (immediate forms) and `shifter/unit.rs` (the datapath) on 2026-11-30, behaviour identical.
 
 ## Follow-ups
 0. Done 2026-11-29: items 2 to 4 below for groups 1 to 7, see the table above.
-1. Run `census_freq.py` over the 88 shapes (counts and sites), and `NS4_SITE_HITS` over the ones that occur in the images (bean `ns4-ibvi`).
+1. (done 2026-12-04, bean `ns4-ibvi`) `census_freq.py --plus` over the 88 shapes and `NS4_SITE_HITS` over the sites, see "Which differences can reach firmware". Open from it: FX stage passes and keys on the shared ORG/PNO core 2 block, so the 16 + 5 + 5 unexecuted group-1 sites and the group 3 `L = 0` case are run with a recalled program.
 2. (done) probes and gated fixes. 3. (done) group 5 and 4 excluded in `census_diff.py`. 4. (done) `plus_census_*.txt` and `plus_probe_*.txt` replayed by `census_regress.rs`.
-5. Port the five SHARC+ rules to the JIT, AOT and uop engines on `sharc_plus` cores (bean `ns4-nide`). A guard is in: `run_jit`, `run_jit_profiled`, `run_aot` and `run_uop` run the interpreter when `sharc_plus` is set, one test per engine; the cost is that `sharc_run` SHARC+ cores lose JIT speed until the port. `shifter.rs` split done.
+5. (done 2026-12-05, bean `ns4-nide`) The SHARC+ rules in the JIT, AOT and uop engines, the guard dropped: see "Engines" below.
 6. Probe the open points of the resolution section (CB boundary `new == B` and the immediate `MODIFY` with `Id != Is`, FEXT/FDEP len 0 with position >= 56, ASTAT/STKY stores in SIMD, CB interrupt with `L = 0`) before the CCES trial ends.
+
+## Engines
+Checked 2026-12-05 (bean `ns4-nide`). Question: do the JIT, AOT and uop engines give a `Core::sharc_plus` core the same state as the interpreter? Until now `run_jit`, `run_jit_profiled`, `run_aot` and `run_uop` ran the interpreter on such a core, but the pass loop (`lean_pass_uop`, used by `lle_sharc_bench`, the pass scheduler and the LLE engine tiers) armed uop blocks on it anyway, and since [PR 806](https://github.com/ymatrix1/nord-stage-4-emulator/pull/806) FX, PNO and ORG cores are SHARC+ in the LLE.
+
+Method: the guard is gone (`cycle_costs` keeps its own), and `census_plus_engines.rs` replays the three SHARC+ case files (`plus_cases`, `plus_census_cases`, `plus_probe_cases`: 1,134 cases) on every engine and compares the dumped state with the interpreter's word for word. First run with the guard off: **147 of 1,134 cases differ on the uop engine** (the JIT already agreed: it lowers none of these instructions).
+
+| Rule | uop engine before | Fix | Where |
+|---|---|---|---|
+| NaN products (group 2) | the fast kernel gave `7FFFFFFF` where SHARC+ gives `FFFFFFFF` (47 cases) | `float_mul::plus_fix` after the fast multiply when both operands have an all-ones exponent; one test of the operands, the exact `mul_plus` only for NaN or infinity pairs | uop `Elem::mul`, `mul2`; AOT `aot_fmul`, `Pe::k_mul`, `aot_pair_exec` |
+| Shift immediate, 12-bit count and bit 22 (group 6) | handler shifted by the 8-bit count (88 + 7 cases) | the lowering keeps such a word as an interpreter step, on any core (`shifter::shift_imm_plus_differs`; 0 of the 174 firmware immediates are affected) | uop `shift_imm`, AOT `lower_insn` and `aot_mem::decode` |
+| `Id = MODIFY(Is, ..)` into I7 or I15 (group 3) | the flag went to the source | the handlers call `Core::modify_to` and the uop carries the wrap latch when the source or the destination is I7 or I15 | uop `modify`, `modify_imm`, `lower/moves/form.rs`; AOT `aot_xfer_reg` |
+| Dual-memory flags (group 1), ASTAT/STKY loads (group 7), PC stack overflow and `SOVFI` | already equal: the engines call the interpreter's routines (`exec_dual_move_op`, `take_branch`, `push_return`) | none | pinned by the new tests |
+
+After the fixes all 1,134 cases are equal on the uop engine, the native uop tier and the JIT, the AOT shift lowering equals the interpreter on every natively lowered shift word of the files, and 33 nested `CALL`s followed by 40 `RTS` leave the same state on the interpreter, JIT, uop and AOT paths (30 return addresses, `SOVFI` as `IRPTL` bit 7). Each fix was checked by mutation: with the fix switched off, the named test fails.
+
+Real firmware: `lle_golden --dir DIR --check --sharc-tier uop-checked` (new: every pass of every DSP core replayed on the interpreter, a panic on the first difference) ran `idle`, `pno-key`, `org-key` and `fx-chain` at 400 ticks on the six SHARC+ cores (PNO 1 and 2, ORG 1 and 2, FX 1 and 2, started by the recorded ARM boot log, so PNO core 1 and FX core 1 do run): no difference, and the digests equal the interpreter's pins (`--sharc-tier uop` and `uop-native` too). **That run does not discriminate**: with the three fixes switched off again it passes the same way (the golden scenarios are silent, and the 88 shapes are rare in them), so it shows that the engines do not break the pins, not that the rules are exercised. The proof of the rules is the case files above.
+
+Speed (`lle_sharc_bench`, PNO core 2 and ORG core 2 images, 300 passes, 16 warm-up, three alternating rounds, busy machine: read ratios): interpreter p50 313 to 358 us as SHARC+ and as 21489 (the cost of the rules is inside the noise); uop with `--uop-ranges probe` p50 101 to 110 us on both, about **3x faster than the interpreter**. The bench boots SHARC+ cores for the `pno`, `org` and `fx` presets now (`NS4_BENCH_21489` set boots them as 21489). Not measured: PNO core 1 and FX core 1 in the bench (their start messages come from `tools/lle_core_scripts.py`, not present on this machine).
+
+Found on the way, not changed here: in the LLE tiers (`lle_golden --sharc-tier uop`) the uop tier is **20 to 60 times slower** than the interpreter (`pno2` 18 ms per pass against 0.5 to 0.9 ms) because `node.rs` arms the cores with the default `extent` ranges (the whole non-zero window, data tables included, so stores into them count as self-modifying code); the bench with `--uop-ranges probe` is the fast row above. Same before this change.
 
 ## Reproduce
 ```bash

@@ -30,6 +30,7 @@ fn code(t: SharcTier) -> u8 {
         SharcTier::Interp => 0,
         SharcTier::Uop => 1,
         SharcTier::Native => 2,
+        SharcTier::UopChecked => 3,
     }
 }
 
@@ -37,6 +38,7 @@ fn decode(c: u8) -> SharcTier {
     match c {
         1 => SharcTier::Uop,
         2 => SharcTier::Native,
+        3 => SharcTier::UopChecked,
         _ => SharcTier::Interp,
     }
 }
@@ -163,6 +165,7 @@ impl TierNode {
             SharcTier::Interp => None,
             SharcTier::Uop => Some(Engine::Uop),
             SharcTier::Native => Some(Engine::UopNative),
+            SharcTier::UopChecked => Some(Engine::UopChecked),
         };
         if let Some(e) = engine {
             arm_for(&mut job.core, e, 0, job.cfg.idle_pc, None)
@@ -193,6 +196,41 @@ impl BusNode for TierNode {
         match &mut self.body {
             Body::Pass(n) => n.core_mut(),
             Body::Other(n) => n.core_mut(),
+        }
+    }
+
+    fn set_pcm_feeds(&mut self, feeds: Vec<nord_sharc::runner::pcm_feed::PcmFeed>) -> bool {
+        match &mut self.body {
+            Body::Pass(n) => n.set_pcm_feeds(feeds),
+            Body::Other(n) => n.set_pcm_feeds(feeds),
+        }
+    }
+
+    fn set_chain_stream(&mut self, base: u32, words: &[u32]) -> bool {
+        match &mut self.body {
+            Body::Pass(n) => n.set_chain_stream(base, words),
+            Body::Other(n) => n.set_chain_stream(base, words),
+        }
+    }
+
+    fn load_ext(&mut self, base: u32, words: &[u32]) -> bool {
+        match &mut self.body {
+            Body::Pass(n) => n.load_ext(base, words),
+            Body::Other(n) => n.load_ext(base, words),
+        }
+    }
+
+    fn set_bus_tap(&mut self, tap: nord_sharc::runner::live_bus::BusTap) -> bool {
+        match &mut self.body {
+            Body::Pass(n) => n.set_bus_tap(tap),
+            Body::Other(n) => n.set_bus_tap(tap),
+        }
+    }
+
+    fn set_pace_after(&mut self, calls: u64, pace: usize) -> bool {
+        match &mut self.body {
+            Body::Pass(n) => n.set_pace_after(calls, pace),
+            Body::Other(n) => n.set_pace_after(calls, pace),
         }
     }
 

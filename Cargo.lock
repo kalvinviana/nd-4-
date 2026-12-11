@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "nord-arm"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2784,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "nord-core"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "miniz_oxide 0.8.9",
  "nord-sharc",
@@ -2794,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "nord-gui"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "nord-lle"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "nord-arm",
  "nord-core",
@@ -2823,11 +2823,11 @@ dependencies = [
 
 [[package]]
 name = "nord-panel"
-version = "0.1.8"
+version = "0.1.10"
 
 [[package]]
 name = "nord-plugin"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "crossbeam-channel",
  "nih_plug",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "nord-sharc"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2853,7 +2853,7 @@ dependencies = [
 
 [[package]]
 name = "nord-tools"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "nord-arm",
  "nord-core",
@@ -5343,7 +5343,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "nih_plug_xtask",
 ]

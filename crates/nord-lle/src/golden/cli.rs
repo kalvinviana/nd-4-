@@ -6,7 +6,16 @@
 //!   --check   (default) run the baseline engine, demand finite output and equality with the pins
 //!   --write   run the baseline engine and (re)write the pins of the scenarios named; with
 //!             `--synthetic` it needs `--pins FILE` (never the default file of the real pins)
+//!   --wav DIR with --check or --write: also write the host buffer of each scenario run to
+//!             `DIR/<scenario>_<ticks>.wav` and every chip that sounded to
+//!             `DIR/<scenario>_<ticks>_<chip>.wav` (32-bit float stereo at the DSP frame rate,
+//!             rounded to 43,402 Hz in the header; the exact rate is 43,402.34375 Hz)
 //!   --matrix  run every tier and bus combination and demand identical digests (no pins needed)
+//!   --sharc-tier interp|uop|uop-native|uop-checked  with --check or --write: the SHARC tier of the
+//!             run (default interp). The pins are the interpreter's, so a tier that differs fails
+//!             the check; `uop-checked` also replays every pass on the interpreter and panics at
+//!             the first pass that differs (an exactness run: it allocates, it is slow)
+//!   --times   with --check or --write: per node, the mean and median wall time of its passes
 //! ```
 //! Exit status: `Ok(true)` all good, `Ok(false)` a check failed (text says which), `Err` usage.
 
@@ -16,8 +25,9 @@ use super::pin::{default_path, diff, key, Pins};
 use super::run::run_engine;
 use super::scenario::{find, Scenario, SCENARIOS};
 use super::synth::SynthWorld;
+use super::wav::{write_chip_posts, write_chip_wav, write_host_wav};
 use super::world::World;
-use crate::tiers::EngineTiers;
+use crate::tiers::{EngineTiers, SharcTier};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -42,8 +52,21 @@ struct Args {
     ticks: u64,
     threads: usize,
     pins: PathBuf,
+    /// `--notes a,b,c`: replaces the note script of every scenario run.
+    notes: Option<Vec<u8>>,
+    /// `--sustain`: CC 64 down before the notes and up after them (opt-in; the pins have none).
+    sustain: bool,
+    /// Directory for the host WAVs (`--wav`).
+    wav: Option<PathBuf>,
     /// `--pins` was given.
     pins_given: bool,
+    /// `--sharc-tier NAME` (`interp`, `uop`, `uop-native`, `uop-checked`): the SHARC tier of the
+    /// `--check` and `--write` runs. The pins are those of the interpreter, so a tier that
+    /// differs shows as a mismatch; `uop-checked` also panics at the first pass that differs.
+    sharc: SharcTier,
+    /// `--times`: one line per node with the wall time of its passes in this run (timings are
+    /// not deterministic; read ratios of two runs on a quiet machine, never absolutes).
+    times: bool,
     mode: Mode,
 }
 
@@ -56,6 +79,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
         threads: DEFAULT_THREADS,
         pins: default_path(),
         pins_given: false,
+        sharc: SharcTier::Interp,
+        times: false,
+        wav: None,
+        notes: None,
+        sustain: false,
         mode: Mode::Check,
     };
     let mut it = args.iter();
@@ -75,9 +103,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.pins = val()?.into();
                 a.pins_given = true;
             }
+            "--notes" => {
+                let n: Result<Vec<u8>, _> = val()?.split(',').map(|t| t.trim().parse()).collect();
+                a.notes = Some(n.map_err(|e| format!("--notes: {e}"))?);
+            }
+            "--sustain" => a.sustain = true,
+            "--sharc-tier" => a.sharc = val()?.parse()?,
+            "--times" => a.times = true,
+            "--wav" => a.wav = Some(val()?.into()),
             "--check" => a.mode = Mode::Check,
             "--write" => a.mode = Mode::Write,
             "--matrix" => a.mode = Mode::Matrix,
+            "--legacy-unpaced" => nord_sharc::runner::live_sy::set_legacy_unpaced(true),
             _ => return Err(format!("unknown argument {k:?}")),
         }
     }
@@ -85,7 +122,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         a.dir = dir_from_env();
     }
     if a.dir.is_none() && !a.synthetic {
-        return Err("usage: lle_golden (--dir DIR | --synthetic) [--scenario NAME]... [--ticks N] [--threads N] [--pins FILE] [--check | --write | --matrix]".into());
+        return Err("usage: lle_golden (--dir DIR | --synthetic) [--scenario NAME]... [--ticks N] [--threads N] [--pins FILE] [--wav DIR] [--notes N,N] [--sharc-tier T] [--times] [--sustain] [--legacy-unpaced] [--check | --write | --matrix]".into());
     }
     if a.synthetic && a.mode != Mode::Matrix && (!a.pins_given || a.pins == default_path()) {
         // the synthetic world writes `name@ticks` keys like the firmware: on the default pin file
@@ -111,6 +148,9 @@ fn announce_pending(sc: &Scenario, out: &mut String) -> bool {
 }
 
 /// Runs the tool; `out` receives what it prints.
+/// Posts after this DSP pass count as "after the boot log" in the per-chip message line.
+const LATE_PASS: u64 = 2;
+
 pub fn run(args: &[String], out: &mut String) -> Result<bool, String> {
     let a = parse(args)?;
     let world: Box<dyn World> = match &a.dir {
@@ -126,7 +166,12 @@ pub fn run(args: &[String], out: &mut String) -> Result<bool, String> {
     };
     let mut ok = true;
     let mut wrote = false;
-    for sc in &a.scenarios {
+    for base in &a.scenarios {
+        let mut owned = a.notes.as_deref().map(|n| base.with_notes(n));
+        if a.sustain {
+            owned = Some(owned.as_ref().unwrap_or(base).with_sustain());
+        }
+        let sc = owned.as_ref().unwrap_or(base);
         if announce_pending(sc, out) {
             continue;
         }
@@ -136,11 +181,70 @@ pub fn run(args: &[String], out: &mut String) -> Result<bool, String> {
             out.push_str(&rep.render());
             continue;
         }
-        let o = run_engine(world.as_ref(), sc, a.ticks, EngineTiers::BASELINE)?;
+        let tiers = EngineTiers {
+            sharc: a.sharc,
+            ..EngineTiers::BASELINE
+        };
+        let o = run_engine(world.as_ref(), sc, a.ticks, tiers)?;
+        if let Some(dir) = &a.wav {
+            let f = write_host_wav(dir, sc.name, a.ticks, &o.host)?;
+            let _ = writeln!(out, "{}@{} host wav: {}", sc.name, a.ticks, f.display());
+            // chips that sounded: the stage between lane and host is visible in these files
+            for ((n, fr), posts) in o.names.iter().zip(&o.frames).zip(&o.posts) {
+                if o.pin.streams.get(n).is_some_and(|d| !d.silent()) {
+                    let f = write_chip_wav(dir, sc.name, a.ticks, n, fr)?;
+                    let _ = writeln!(out, "{}@{} {n} wav: {}", sc.name, a.ticks, f.display());
+                }
+                // a silent chip still lists what the ARM sent it (why it is silent)
+                if !posts.is_empty() {
+                    let f = write_chip_posts(dir, sc.name, a.ticks, n, posts)?;
+                    let _ = writeln!(out, "{}@{} {n} posts: {}", sc.name, a.ticks, f.display());
+                }
+            }
+        }
+        if a.sharc != SharcTier::Interp {
+            for r in &o.node_runs {
+                let _ = writeln!(
+                    out,
+                    "{}@{} {:<5} ran on {}: {} uop steps, {} single steps",
+                    sc.name,
+                    a.ticks,
+                    r.name,
+                    r.tier.name(),
+                    r.uop_steps,
+                    r.single_steps
+                );
+            }
+        }
+        if a.times {
+            for r in &o.node_runs {
+                let _ = writeln!(
+                    out,
+                    "{}@{} {:<5} {} passes: mean {:.1} us, p50 {:.1} us (wall, this run)",
+                    sc.name,
+                    a.ticks,
+                    r.name,
+                    r.passes,
+                    r.mean_ns as f64 / 1e3,
+                    r.p50_ns as f64 / 1e3
+                );
+            }
+        }
         let bad: Vec<_> = o.pin.streams.iter().filter(|(_, d)| !d.finite()).collect();
         for (n, d) in o.pin.streams.iter() {
             let kind = if d.silent() { "silent" } else { "driven" };
             let _ = writeln!(out, "{}@{} {n:<5} {kind} {}", sc.name, a.ticks, d.text());
+        }
+        for (n, posts) in o.names.iter().zip(&o.posts) {
+            let late = posts.iter().filter(|p| p.pass > LATE_PASS).count();
+            let last = posts.last().map_or(0, |p| p.pass);
+            let _ = writeln!(
+                out,
+                "{}@{} {n:<5} posts={} after-pass-{LATE_PASS}={late} last-pass={last}",
+                sc.name,
+                a.ticks,
+                posts.len()
+            );
         }
         if !bad.is_empty() {
             let names: Vec<_> = bad.iter().map(|b| b.0.as_str()).collect();
@@ -200,6 +304,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sharc_tier_runs_against_the_interpreters_pins() {
+        let pins = tmp("tier_pins.txt");
+        let base = [
+            "--synthetic",
+            "--pins",
+            &pins,
+            "--scenario",
+            "pno-key",
+            "--ticks",
+            "120",
+        ];
+        let with = |m: &[&'static str]| [&base[..], m].concat();
+        let (r, out) = go(&with(&["--write"]));
+        assert_eq!(r, Ok(true), "{out}");
+        for tier in ["uop", "uop-checked"] {
+            let (r, out) = go(&with(&["--check", "--sharc-tier", tier]));
+            assert_eq!(r, Ok(true), "{tier}: {out}");
+            assert!(out.contains("matches the pin"), "{tier}: {out}");
+        }
+        let (r, _) = go(&with(&["--check", "--sharc-tier", "bogus"]));
+        assert!(r.unwrap_err().contains("unknown SHARC tier"));
+        let _ = std::fs::remove_file(&pins);
+    }
+
+    #[test]
     fn write_then_check_then_a_changed_run_length_has_no_pin() {
         let pins = tmp("pins.txt");
         let base = [
@@ -246,6 +375,38 @@ mod tests {
     }
 
     #[test]
+    fn wav_writes_the_host_buffer_as_float_stereo() {
+        let dir = std::env::temp_dir().join(format!("nord_lle_wav_{}", std::process::id()));
+        let pins = tmp("wavpins.txt");
+        let d = dir.display().to_string();
+        let (r, out) = go(&[
+            "--synthetic",
+            "--pins",
+            &pins,
+            "--scenario",
+            "pno-key",
+            "--ticks",
+            "120",
+            "--write",
+            "--wav",
+            &d,
+        ]);
+        let _ = std::fs::remove_file(&pins);
+        assert_eq!(r, Ok(true), "{out}");
+        assert!(out.contains("host wav:"), "{out}");
+        let b = std::fs::read(dir.join("pno-key_120.wav")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(&b[..4], b"RIFF");
+        assert_eq!(u16::from_le_bytes([b[20], b[21]]), 3, "float format");
+        assert_eq!(u16::from_le_bytes([b[22], b[23]]), 2, "stereo");
+        assert_eq!(
+            u32::from_le_bytes([b[24], b[25], b[26], b[27]]),
+            super::super::wav::WAV_RATE
+        );
+        assert!(b.len() > 44, "frames were written");
+    }
+
+    #[test]
     fn synthetic_write_refuses_the_default_pin_file_and_leaves_it_alone() {
         let default = default_path();
         let before = std::fs::read(&default).ok();
@@ -277,6 +438,29 @@ mod tests {
     }
 
     #[test]
+    fn every_chip_gets_a_message_count_line_after_its_digest() {
+        let (r, out) = go(&[
+            "--synthetic",
+            "--scenario",
+            "sy-key",
+            "--ticks",
+            "60",
+            "--pins",
+            &tmp("none2.txt"),
+        ]);
+        assert_eq!(r, Ok(false), "no pin, so the run is not ok: {out}");
+        let line = out
+            .lines()
+            .find(|l| l.contains(" posts="))
+            .unwrap_or_else(|| panic!("{out}"));
+        assert!(line.starts_with("sy-key@60 "), "{line}");
+        assert!(
+            line.contains("after-pass-2=") && line.contains("last-pass="),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn the_matrix_runs_every_runnable_scenario_and_lists_the_pending_ones() {
         let (r, out) = go(&[
             "--synthetic",
@@ -305,6 +489,27 @@ mod tests {
             "every scenario runs now
 {out}"
         );
+    }
+
+    #[test]
+    fn sustain_is_an_opt_in_flag_that_reaches_the_event_script() {
+        let to = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!parse(&to(&["--synthetic", "--matrix"])).unwrap().sustain);
+        let a = parse(&to(&["--synthetic", "--matrix", "--sustain"])).unwrap();
+        assert!(a.sustain);
+        // the matrix (no pins) runs the pedal script through every replay row
+        let (r, out) = go(&[
+            "--synthetic",
+            "--matrix",
+            "--sustain",
+            "--scenario",
+            "pno-key",
+            "--ticks",
+            "100",
+            "--threads",
+            "2",
+        ]);
+        assert_eq!(r, Ok(true), "{out}");
     }
 
     #[test]

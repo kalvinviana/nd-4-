@@ -456,6 +456,111 @@ Why SIMD is bounded. Float add and multiply are about 480 items per generator ca
 
 **Budget.** Not reached, unchanged from s19: Bass stage alone 0.36 to 0.41 s of CPU per second of audio, i.e. 0.96 to 1.1 ms per 128 frame block against the 0.8 ms of the whole engine (1.2 to 1.4x over on the stage alone, the engine around it adds 0.8 to 1.1 ms); Farfisa stage plus ring 0.195 s (0.52 ms per block, inside the budget alone). Next ideas, in order: (a) registers in locals: the generated function keeps the 32 data registers and the index registers in local variables (a struct passed by value through macros instead of `&mut Machine`) so LLVM keeps them in machine registers across items; the item bodies change shape, not the arithmetic, so the state for state tests carry over; expected gain unknown, the register file traffic is the biggest part left; (b) a second core behind a lock free queue (the stage output is needed one DSP call ahead); (c) a closed form of the Farfisa processor.
 
+## 21. What the stages cost now that the straight line routines are gone: memory ops decoded at setup, Bass 0.63 to 0.57, Farfisa 0.34 to 0.30 (2026-12-06)
+
+Checked 2026-12-06. Sources: `organ/b3_bass_fw/{compile,fastexec,memexec,mod}.rs`, `organ/farfisa_fw/mod.rs`, `organ/farfisa_keys.rs`, `bench_organ_fw.rs`, `nord-tools` `organ_fw_bench`, `ns4 bench`. Question: with the D128 migration, how much does the opt-in Bass and Farfisa path cost, where does it go, and how much can come off without changing one output bit?
+
+**Correction of s19 / D198 / TD-15 / ROADMAP.** The straight line routines (`native_bass_gen.rs`, `native_bass_proc.rs`, `native_farfisa.rs`, `native_gen.rs`) were removed by the D128 class B migration (2026-11-24): they were decoded firmware operations, so they cannot be tracked. The stages build their rows and DM image from the user's OS update file and run the D192 compiled in place program. The figures "Bass about 0.4, Farfisa about 0.25 s" belong to code that is no longer in the tree. Measured on `main` at `92d69eaf6` (release, this host): Bass 0.63 to 0.67, Farfisa 0.34 to 0.35 s of CPU per second of audio, which is the 0.65 and 0.45 of s18.
+
+**Where the time goes** (execution weighted census of the compiled programs, per call, Bass: generator 2,830 + processor 1,613 = 4,443 items; at 24,000 calls per second of audio that is 21 us per call for the stage alone, 4.7 ns per item):
+
+| Class | Items per Bass call |
+|---|---|
+| plain loads (`dm` / `pm` pairs, long words, scalar) | 1,449 (33 percent) |
+| float add, subtract, multiply | about 1,150 (2 lanes each) |
+| stores | 361 |
+| moves, swaps, modifies | about 700 |
+| `fext` / `fdep` / shifts / `float` / integer ALU | about 700 |
+
+Ablations (timing only, output broken on purpose, reverted; min of 3 to 4 runs of `organ_fw_bench`):
+
+| Experiment | Bass | Farfisa | Reading |
+|---|---|---|---|
+| baseline | 0.66 | 0.36 | |
+| float add and multiply replaced by an xor | 0.505 | 0.277 | the float arithmetic is 23 percent of Bass, 40 percent of the Farfisa stage |
+| AN / AZ flags not computed in the ALU commit | 0.663 | | flags are free |
+| Farfisa `fw.step()` skipped (ring, wheels, resampler, layer stay) | | 0.087 | the firmware step is about 0.22 of the 0.31 |
+| stage `process` returns 0 (the organ layer alone, keys down) | 0.073 | 0.071 | the layer floor shared by both |
+| `FarfisaWheels::advance_rows` alone | | 0.006 | the divider is not the cost (s18 estimated the ring at 0.16) |
+
+So about three quarters of the Bass time is interpretation: dispatch, decoding the load and store forms, register file traffic.
+
+**What was done** (all bit identical; the whole machine state, DM included, is compared against the reference executor):
+
+1. **Plain loads and stores decoded at setup** (`compile::specialise`, `memexec.rs`). A load or store item carried its address mode (direct, post or pre modify by `M` or by an immediate) and its register shape (pair of `d` registers, same word to both, one 32 bit register, long word) and decided both at run time, several times per item (`ea`, `load_words`, `load_commit`). They are now 20 load kinds and 15 store kinds, each a const generic handler. Bass 0.66 to 0.58, Farfisa 0.36 to 0.31.
+2. **`fext` / `fdep` with register operands, `abs` and `clip` inlined** in the ALU match (they took the decode at run time path through `Machine::alu`: 104 + 104 + 10 + 20 per Bass call). Bass 0.58 to 0.56.
+3. **The Farfisa ring in one copy** (`farfisa_keys.rs`, `Machine::wr_f_run`): `rows.as_flattened()[..98]` is the ring (the index `12 r + n` is the flat index and the 98 words are exactly the pairs the ladders have; test `the_ring_is_the_flattened_row_table_without_the_missing_ninth_rows`) and one range check replaces 98 checked word writes per frame. About 0.005 s.
+
+**Measured and dropped** (no gain beyond the 3 percent run to run noise): one match arm per item kind instead of `_ => apply` (0.601 against 0.577); a second dispatch site in the run loop for the branch predictor (0.575 against 0.563); skipping the B3 pickup and crosstalk matrix when a stage replaces the bus (0.586 against 0.590, the matrix is not the layer floor).
+
+**Result** (same host, base and branch alternating, `organ_fw_bench` three keys 4 s, min of 5; `ns4 bench` 2000 blocks of 128 frames, min of 3):
+
+| | Base | This change |
+|---|---|---|
+| Bass, s of CPU per s of audio | 0.631 (0.631 to 0.673) | 0.569 (0.569 to 0.599) |
+| Farfisa | 0.338 (0.338 to 0.351) | 0.298 (0.298 to 0.324) |
+| `ns4 bench` `typical`, ms per block | 0.482 | 0.488 (not touched) |
+| `ns4 bench` `organ-bass` | 1.900 | 1.651 |
+| `ns4 bench` `organ-farfisa` | 1.114 | 0.992 |
+
+Output equal on every run: `organ_fw_bench` Bass `0xd1d697626e610cb9`, Farfisa `0x022b186501a4479b` (the same words as s18 to s20); `ns4 bench` on this base `typical` `0x675d667e503aa7e7`, `organ-bass` `0xbbf43b14e7fca9f2`, `organ-farfisa` `0x52b43cab6802d9dc`, equal before and after. VERIFIED bit identical by tests that need no firmware (run on every platform, `assert_eq` on the whole state, no tolerance): `memexec::tests` (every address mode, shape, linear and circular index, against `exec.rs`), `fastexec::tests::the_inlined_field_abs_and_clip_operations_equal_the_reference_executor`; and with the update file: the 600 call compiled against reference run, both oracle goldens and the six chord line goldens. The code is integer arithmetic and the unchanged `f40` routines, so ubuntu, macos and windows give the same bits; CI has no update file, so the firmware-backed tests there skip, as before.
+
+**Budget.** Not reached. The stage alone is now about 0.50 (Bass) and 0.23 (Farfisa) s of CPU per second of audio, i.e. 1.3 and 0.6 ms per 128 frame block of 2.667 ms; with the engine around it the programs cost 1.65 ms (Bass, 2.1x the 0.8 ms figure) and 0.99 ms (Farfisa, 1.24x) on this host, both inside the 2.667 ms deadline. Bass is 21 us per call against about 17 us for the removed straight line routines (s20), so the compiled interpreter is within about 20 percent of what generated source reached: more interpreter tuning cannot close a 2x gap. What can: (a) a second thread that runs the stage one DSP call ahead behind a lock free queue (breaks the single thread render, so it needs an owner decision on the real time rules); (b) generating native code at run time from the user's file (a JIT; `nord-sharc` has a Cranelift tier behind a feature, `nord-core` has no such dependency; the 40 bit float would need inline integer sequences, the extern call route was the bottleneck there); (c) a closed form of the Farfisa processor (its weight sums are mostly zero).
+
+## 22. Farfisa processor as native equations: bit identical to the interpreter, 2.3 to 2.6 times cheaper per call (2026-12-07)
+
+**Question.** Can `0x122B85` be written as plain Rust equations that reproduce the SHARC 40 bit float rounding, so the stage is exact and fast enough for real time?
+
+**Method.** The routine's structure was traced symbolically (scratch tools, not committed) and written by hand in `organ/farfisa_fw/native/` (`lane.rs` SIMD pair helpers over `f40`, `sums.rs`, `mix.rs`, `chains.rs`, `mod.rs`). The compiled interpreter is the oracle.
+
+| Section | Equations | Bit exact against the oracle |
+|---|---|---|
+| Four weighted sums (376 weights, 188 pairs), sparse | `add(add(od, ev), last)`, sum 3 `add(add(ev, last), od)`; zero weights skipped (exact: chains start at +0, `x + (+-0) = x`) | yes, `section_mix_is_bit_exact` and the whole window compare |
+| Bias, gains, 3 x 2 matrix, two one pole sections, output gain | `mix.rs` | yes, per section test |
+| Ladder A, ladder B, DC pair | `ladders` | yes |
+| Chains 1 and 2, both lattice tables | `chains.rs`, flag = exponent of `0xC2C2C` | yes (goldens of both tables) |
+| Last ladder, output stage | `last_ladder`, `output` | yes |
+
+**Pitfall (RELOAD).** A store keeps the upper 32 bits of a 40 bit register and a load zeroes the extension, so a value stored and reloaded in the same frame is the truncated word, not the register. The first version used the register and was 1 ulp off in frame 0 only (`c2c3f`, `c2cda..dc`); the fix reads `c2c23`, `c2c2f`, `c2c30..33`, `c2c34` back from the window.
+
+**Evidence.** Whole window (`0x640` words), the weights and both output words equal with `assert_eq` after every call: both golden CSVs (24 and 12 calls), 6 seeds x 120 calls with random rings, key on and off, bias, flag flips and a gain change, synthetic parameters, a one frame pass, and five per section tests (`cargo test -p nord-core farfisa` with `NS4_WAVE_TABLES` set: 55 passed). Without the file the 16 `native` tests still run: fingerprints pinned from the oracle on synthetic parameters (no firmware bytes).
+
+**Measurements** (release, same host, base and branch alternating, loaded host so absolute values are about twice s21's):
+
+| | Interpreter | Native |
+|---|---|---|
+| `organ_fw_bench` Farfisa, s of CPU per s of audio | 0.583 to 0.592 | 0.226 to 0.257 |
+| `ns4 bench --scenario organ-farfisa`, ms per block | 1.33 to 1.67 | 0.76 to 0.83 |
+
+Output hashes equal: `organ_fw_bench` `0x022b186501a4479b`, `organ-farfisa` `0x52b43cab6802d9dc`. **Budget:** the 0.8 ms mean is at its limit (met once in three runs), not clearly met on this host; the stage alone is about 2.4x cheaper per call.
+
+**Guard.** `FarfisaNative::from_reader` checks the record layout (`LAYOUT`); on any mismatch the interpreter runs. All sections are exact; none had to be left on the interpreter.
+
+## 23. Bass generator and processor as native equations: bit identical to the interpreter, 1.9 times cheaper per call (2026-12-07)
+
+Checked: 2026-12-07. Sources: the `b3_bass_fw` sources, the OS v1.66 update file (`.reference/`, local), `organ_fw_bench`, `ns4 bench`. Question: can the Bass stage (1.65 ms per block, s21) get under the 0.8 ms block budget the way the Farfisa processor did (s22)?
+
+**Method.** The compiled in place executor (s18) is the oracle. The routines are decoded into sections (`b3_bass_fw/native/`, table in its `mod.rs`); each is written as equations over 40 bit values with the `f40` rounding. Findings that shaped the code: the register file is irrelevant (the routines load their index registers from DM pointer words), so a call is a pure function of the DM window given the `ready()` constants; a store keeps 32 bits and a load zeroes the extension; one instruction reads the old state of all its operands and a load reads memory before the same instruction's stores (two loops needed this ordering); only the `comp` and `IF1` pair of the generator tail needs the AN / AZ flags. Zero weights skip exactly (`ops::mac`); skipping silent voices in the oscillator bank is not exact.
+
+**Evidence.** Whole DM window and both output words equal with `assert_eq` after every call (`native::tests`, needs `NS4_WAVE_TABLES`): the oracle chord for 600 calls, the 48 call golden `bass-fw-chord-golden.csv`, 8 seeds x 60 calls with random weight windows, tables and rings (3 seeds with arbitrary 32 bit words in the weight window), and the generator section by section (oscillator, scanner, filters plus mix). Without the file the synthetic tests (`mac` against the full multiply add on 20,000 random operand pairs including zero, Inf, NaN; per section determinism; the interpreter fallback on other rows) run on every platform.
+
+**Measurements** (release, same host loaded by other work, base and branch alternating):
+
+| | Interpreter | Native |
+|---|---|---|
+| generator, us per call (best of 9) | 26.6 | 9.6 |
+| processor, us per call (best of 9) | 15.1 | 12.4 |
+| `ns4 bench --scenario organ-bass`, ms per block (min of 5) | 2.67 | 1.68 |
+| `organ_fw_bench` Bass, s of CPU per s of audio | 0.80 to 0.88 | 0.64 to 0.80 |
+
+Output hashes equal: `organ_fw_bench` Bass `0xd1d697626e610cb9`, Farfisa `0x022b186501a4479b`; `ns4 bench` `organ-bass` `0xbbf43b14e7fca9f2` (the D208 value `0xd9cddec340656bbf` predates later changes: the baseline binary prints the same new value), `organ-farfisa` `0x52b43cab6802d9dc`, default `0x6475bda3f4b988fb`. **Budget: not met.** The processor gains only 1.2 to 1.6 times (lattice 3.7 us and output stage 3.3 us per call, dominated by the `f40` add and multiply and `float_by`).
+
+**Quiet host.** On a quieter host the native routines alone take 5.1 us (generator, of which the oscillator bank 4.5) and 5.4 us (processor) per call, about 0.6 ms of a 128 frame block; the rest of the 1.68 ms is the scene around the stage. One range check per word pair in loads and stores measured no gain (not kept).
+
+**Fast mode (D299, default when the stage is on).** `native/osc_fast.rs`, `proc_dot_fast.rs`, `proc_lat_fast.rs` and `proc_out_fast.rs` run the oscillator bank and the whole processor with float registers as `f64` (hardware add and multiply); `fastops.rs` rounds to the 32 bit significand and the stored `f32` only at stores. The scanner and the filters stay exact. Oracle chord, 400 calls: 13 of 83,200 oscillator words differ, all by one stored ulp; oscillator 4.55 to 0.53 us per call. Whole stage over 2000 calls: output differs by about -99 dB RMS of the signal (worst sample -89 dB of the peak, at a transient): the lattice and filters amplify the one ulp differences, so the error is far above the 190 dB the word precision alone suggests, still below audibility. `--b3-bass-exact on` keeps the bit identical routines (the hashes above). Measurements (release, loaded host): `organ_fw_bench` Bass 0.39 to 0.58 (exact) and 0.07 to 0.12 (fast) s of CPU per second of audio, fnv `0xcdca7dabbc0e705f`; `ns4 bench` `organ-bass` 1.5 to 2.5 ms and `organ-bass-fast` 0.69 to 1.18 ms per block (hash `0xedca4bf325b4321f`), the budget met in the quietest run.
+
+**Guard.** `fits()` compares row fingerprints (v1.66), `ready()` the register constants at every call; otherwise the interpreter runs.
+
 ## Implications
 
 - The Farfisa generator is fully decoded and ported; the Farfisa audio is not reachable until the ARM weights and the filter table are captured (OQ19). The documented structure (four weighted sums, biquads, 8 lattice sections, four gains) gives the model target.

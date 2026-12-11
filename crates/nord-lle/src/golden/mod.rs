@@ -15,15 +15,21 @@
 //! tier never legitimately changes a digest; see `docs/research/golden-audio.md` for when a pin
 //! may be regenerated.
 
+pub mod cc_inject;
 pub mod cli;
 pub mod digest;
+pub mod dm_dump;
 pub mod fw;
 pub mod matrix;
+pub mod pc_trace;
 pub mod pin;
+pub mod router_stats;
 pub mod run;
+pub mod rwatch;
 pub mod scenario;
 pub mod synth;
 pub mod tap;
+pub mod wav;
 pub mod world;
 
 #[cfg(test)]

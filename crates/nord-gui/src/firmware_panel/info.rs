@@ -251,6 +251,14 @@ pub const B3_BASS: SwitchInfo = sw(
     Mixed,
     "B3 Bass key stage (generator weights, window words, measured line gain of 0x122296); needs B3 wheels on a B3 Bass layer, replaces the B3 tail.",
 );
+/// B3 processor (`--b3-processor`).
+pub const B3_PROC: SwitchInfo = sw(
+    "Organ",
+    "--b3-processor",
+    "B3 processor",
+    Mixed,
+    "B3 key stage on the firmware processor 0x121E2B (generator weights, window words per footage); needs B3 wheels on a B3 layer, replaces the B3 tail.",
+);
 /// Firmware Leslie (`--leslie`).
 pub const LESLIE: SwitchInfo = sw(
     "Organ",
@@ -275,13 +283,13 @@ pub const LESLIE_GAIN: SwitchInfo = sw(
     Assumed,
     "Gain after the firmware Leslie in dB (-24..+24, default 0). Needs Leslie = Firmware.",
 );
-/// Piano layer fader law (`--firmware-piano-layer-law`).
+/// Piano layer fader law (`--firmware-piano-layer-law`, default; `--legacy-piano-layer-law` opts out).
 pub const PIANO_LAYER_LAW: SwitchInfo = sw(
     "Piano",
     "--firmware-piano-layer-law",
     "Layer law",
-    Assumed,
-    "Piano layer fader follows (v / 127)^2 instead of the engine curve (opt-in).",
+    Verified,
+    "Piano layer fader follows (v / 127)^2 as the firmware sender writes it (default, D281).",
 );
 /// Sample kernel (`--sample-kernel`).
 pub const SAMPLE_KERNEL: SwitchInfo = sw(
@@ -408,11 +416,12 @@ pub const IDLE_SKIP: SwitchInfo = sw(
 );
 
 /// All switches in bar order.
-pub const ALL: [SwitchInfo; 42] = [
+pub const ALL: [SwitchInfo; 43] = [
     TONE,
     B3_TAIL,
     FARFISA,
     B3_BASS,
+    B3_PROC,
     ROTARY,
     ORGAN_LEVEL,
     LESLIE,

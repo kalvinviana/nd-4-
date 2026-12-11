@@ -51,6 +51,8 @@ pub mod census;
 #[cfg(test)]
 mod census_engines;
 #[cfg(test)]
+mod census_plus_engines;
+#[cfg(test)]
 mod census_regress;
 #[cfg(test)]
 mod compute_adi;
@@ -89,6 +91,13 @@ mod core_measured;
 #[cfg(test)]
 mod corefacts_measured;
 #[cfg(test)]
+mod corefacts_vec_measured;
+#[cfg(test)]
+mod cost_steady_measured;
+#[cfg(test)]
+mod ctx_costs_measured;
+mod cycle_costs;
+#[cfg(test)]
 mod cycle_measured;
 #[cfg(test)]
 mod irq_entry_measured;
@@ -124,6 +133,7 @@ pub(crate) mod support;
 mod sysregs;
 mod timer;
 mod types;
+mod window;
 // W0 skeleton: stubs are wired by their work packages (docs/specs/sharc-uop.md); the allow goes
 // away when the last stub is wired (W3-DOC).
 #[allow(dead_code, unused_imports)]
@@ -142,7 +152,7 @@ pub use uop::{
     shadow_run_with, ExactDiff, Exit, Shadow, UopBuildReport, UopConfig, UopError, UopProfile,
     UopStats,
 };
-pub use vectors::{vector_by_name, VECTOR_COUNT};
+pub use vectors::{vector_by_name, Event, VectorMap, VECTOR_COUNT, VECTOR_COUNT_215};
 
 /// Bytes of the flat SRAM image: index = `address & 0x7FFFFF` (loader address), byte `2 * short`.
 pub const SRAM_BYTES: usize = 0x40_0000;
@@ -179,6 +189,8 @@ pub struct Core {
     /// SHARC+ core (ADSP-2157x): the system-register write masks differ from the ADSP-2148x
     /// (`sysregs.rs`). Set by `enable_sc57x` and by a `plus` line in census cases.
     pub sharc_plus: bool,
+    /// Opt-in extra cycles for taken branches and dual-bus accesses (`cycle_costs.rs`); interpreter only.
+    pub cycle_costs: bool,
     /// Number of skipped unmodelled compute operations and the pc of the first one.
     pub skipped: u64,
     pub first_skipped: Option<u32>,
@@ -225,6 +237,9 @@ pub struct Core {
     iop: Box<[u32]>,
     /// Sparse store for addresses outside the SRAM and IOP windows (peripherals, external bus).
     device: DeviceMap,
+    /// Other-core window whose writes are logged ([`window`]); `None` = off.
+    window: Option<std::ops::Range<u32>>,
+    window_log: Vec<(u32, u32)>,
     /// Dense external delay-line window `0x0800_0000..` ([`sdram`]).
     sdram: sdram::Sdram,
     /// Reads and writes that went to the SDRAM window (diagnostic counters).

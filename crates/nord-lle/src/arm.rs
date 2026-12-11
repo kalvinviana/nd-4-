@@ -2,6 +2,7 @@
 //! machine ([`Arm0`]) or a scripted fake (unit tests, no firmware).
 
 use crate::arm_tier;
+use crate::panel_seq::PanelSeq;
 use crate::sound_bind::PianoLayer;
 use crate::tick_budget::TickBudget;
 use crate::tiers::ArmTier;
@@ -145,6 +146,8 @@ pub struct Arm0 {
     pub sb: SbState,
     tier: ArmTier,
     native_active: bool,
+    /// Encoder turns waiting to be played into the key matrix (`ArmHost::panel`).
+    panel: PanelSeq,
     /// Counters of the tier periods that ended (a new `SbState` starts at zero).
     banked: ArmTierStats,
 }
@@ -154,9 +157,21 @@ impl Arm0 {
     /// is the 256 KB I2C image (program store), blank when `None`. Installs the DSP return
     /// layers and the real timer (the `arm-lle-bench` sequence).
     pub fn boot(code: &[u8], sram: &[u8], eeprom: Option<&[u8]>) -> Result<Self, String> {
+        Self::boot_with(code, sram, eeprom, |_| {})
+    }
+
+    /// [`Arm0::boot`] with `setup` run on the machine after the system is prepared and before the
+    /// boot runs (attach a device the boot code probes, e.g. the sample flash).
+    pub fn boot_with(
+        code: &[u8],
+        sram: &[u8],
+        eeprom: Option<&[u8]>,
+        setup: impl FnOnce(&mut Machine),
+    ) -> Result<Self, String> {
         let mut m = Machine::new();
         m.prepare_system(code, sram)
             .map_err(|s| format!("ARM0 init array stopped: {}", m.stop_reason(s)))?;
+        setup(&mut m);
         if let (Some(e), Some(i2c)) = (eeprom, m.bus.i2c.as_mut()) {
             i2c.load_image(e);
         }
@@ -179,7 +194,10 @@ impl Arm0 {
     /// Wraps a machine that already booted (also used by tests on tiny programs).
     pub fn from_booted(mut m: Machine, boot_insns: u64) -> Self {
         m.install_dsp_ports();
-        m.install_dsp_return();
+        if m.dsp_return.is_none() {
+            // a `boot_with` setup may have installed it (with a flash) before the boot ran
+            m.install_dsp_return();
+        }
         m.enable_real_timer();
         Self {
             machine: m,
@@ -189,6 +207,7 @@ impl Arm0 {
             sb: SbState::default(),
             tier: ArmTier::Baseline,
             native_active: false,
+            panel: PanelSeq::default(),
             banked: ArmTierStats::default(),
         }
     }
@@ -221,6 +240,9 @@ impl ArmHost for Arm0 {
         ))
     }
     fn tick(&mut self) -> Result<(), String> {
+        if let Some(keys) = self.machine.bus.panel.as_mut() {
+            self.panel.advance(keys);
+        }
         let stop = match self.tier {
             ArmTier::Baseline => self.machine.run_tick_idle(self.tick_insns, &mut self.idle),
             ArmTier::Superblock | ArmTier::Native => arm_tier::tick(
@@ -236,6 +258,15 @@ impl ArmHost for Arm0 {
                 "ARM0 stopped: {s:?} at pc {:#x}",
                 self.machine.cpu.pc()
             )),
+        }
+    }
+
+    /// Encoder turns only (PIANO SELECT 7, Program 6, synth dials): played as the Gray sequence
+    /// of the key matrix, one state per `DWELL_TICKS`. Keys and analog controls are not modelled.
+    fn panel(&mut self, e: PanelEvent) -> bool {
+        match e {
+            PanelEvent::Encoder { index, delta } => self.panel.push(index, delta),
+            _ => false,
         }
     }
 

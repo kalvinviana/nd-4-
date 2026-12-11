@@ -36,6 +36,36 @@ pub trait BusNode {
     fn core_mut(&mut self) -> Option<&mut crate::core::Core> {
         None
     }
+    /// Gives an SY node decoded PCM feeds for its source rings (`pcm_feed.rs`); `false` when the
+    /// node is not an SY.
+    fn set_pcm_feeds(&mut self, _feeds: Vec<crate::runner::pcm_feed::PcmFeed>) -> bool {
+        false
+    }
+    /// Gives an SY node an external memory image behind its external-port DMA chain: `words` as the
+    /// logical sample flash words from `logical_start` on, in pages behind an identity page table
+    /// (`periph::epchain::load_pages`, ASSUMED table), the staging refill stand-in off and no PCM
+    /// feed (the chain delivers the packed stream to the unpacker). `false` when the node is not
+    /// an SY.
+    fn set_chain_stream(&mut self, _logical_start: u32, _words: &[u32]) -> bool {
+        false
+    }
+    /// Loads `words` into the external-port memory of an SY node at word address `base` (the bank 3
+    /// window, `0x0C00_0000`, plus a physical page offset), leaving its page table to the ARM, and
+    /// switches the staging refill and PCM feeds off (the chain delivers the data). `false` when
+    /// the node is not an SY.
+    fn load_ext(&mut self, _base: u32, _words: &[u32]) -> bool {
+        false
+    }
+    /// Makes an SY or SMP node read its output frame from a bus word pair instead of the ring
+    /// (`live_bus::BusTap`); `false` when the node is neither.
+    fn set_bus_tap(&mut self, _tap: crate::runner::live_bus::BusTap) -> bool {
+        false
+    }
+    /// Paces an SY or SMP node's ARM pairs after its `calls`-th FIFO feed (`SyModel::with_pace_after`);
+    /// `false` when the node is neither.
+    fn set_pace_after(&mut self, _calls: u64, _pace: usize) -> bool {
+        false
+    }
     /// Runs one pass with `input` (exactly `in_frames()` frames) and returns the frames produced.
     fn run_pass(&mut self, input: &[Frame]) -> Result<Vec<Frame>, String>;
     /// Runs a pass with additional, separately routed frame ports. The default node ignores ports.

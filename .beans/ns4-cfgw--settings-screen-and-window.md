@@ -20,10 +20,10 @@ A desktop app a musician configures without the command line.
 - [x] Áudio page: driver, device, rate, buffer with latency; saved in `config.json`; applied by reopening
 - [x] Audio thread opens the saved choice with fallbacks
 - [x] Manual Windows workflow for an ASIO build, licence note
-- [x] Tests in every new module; spec `settings.md`, D277
+- [x] Tests in every new module; spec `settings.md`, D304
 
 ## Out of Scope
 WASAPI exclusive mode; switching the device without a restart; testing the ASIO build (needs a Windows runner).
 
 ## Summary of Changes
-`nord-core`: `user_config_audio.rs`, `UserConfig::audio`. `nord-gui`: `audio/devices.rs`, `audio/io.rs`, `settings/{mod,audio}.rs`, `shell.rs` Settings screen, `main.rs` framed window, `--borderless`, restart. `.github/workflows/windows-asio.yml`. Docs: `specs/settings.md`, D277.
+`nord-core`: `user_config_audio.rs`, `UserConfig::audio`. `nord-gui`: `audio/devices.rs`, `audio/io.rs`, `settings/{mod,audio}.rs`, `shell.rs` Settings screen, `main.rs` framed window, `--borderless`, restart. `.github/workflows/windows-asio.yml`. Docs: `specs/settings.md`, D304.

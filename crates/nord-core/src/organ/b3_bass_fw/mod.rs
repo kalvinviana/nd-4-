@@ -14,10 +14,13 @@
 
 mod compile;
 mod exec;
-mod f40;
+pub(in crate::organ) mod f40;
 mod fast;
 mod fastexec;
 mod image;
+mod memexec;
+mod native;
+mod perc_oracle;
 mod plan;
 #[cfg(test)]
 mod probe;
@@ -48,6 +51,17 @@ pub(super) const OUT_BASE: u32 = 0xC_00EA;
 pub(super) const GEN_PRESET: (u32, u32) = (0xC_00F2, 0xB_52C7);
 pub(super) const PROC_PRESET: (u32, u32) = (0xC_00EA, 0xB_472C);
 
+/// The 40 DM words by which the model 0 (B3) install state differs from the model 5 image the
+/// loader builds (the dry gain `0xB44C0 = 1.0`, the lattice gains `0xC2C40..`, the slot pointer
+/// `0xC01E6`, ...): our own capture of the ARM, class D, `tools/organ_bass_fw_gen.py delta` (research
+/// s21).
+///
+/// VERIFIED: with it loaded after the Bass image, the 48 call oracle golden of the B3 chord passes
+/// (`b3_processor_is_bit_exact_against_the_oracle_golden`); without it the output is silent (the
+/// dry gain word `0xB44C0` is 0 in the Bass image).
+pub(in crate::organ) const B3_INSTALL_DELTA: &str =
+    include_str!("../../../../../docs/research/data/b3-fw-install-delta.csv");
+
 /// Register file, DM and the multiplier state of the two PEs.
 #[derive(Debug, Clone)]
 pub(super) struct Machine {
@@ -67,6 +81,12 @@ pub(super) struct Machine {
     /// Compiled routines (`compile.rs`): the generator (Bass only) and the processor.
     gen: Program,
     main: Program,
+    /// The decoded rows are the ones [`native`] was derived from.
+    native_fit: bool,
+    /// Run the generator and processor as native equations (opt-in, bit identical).
+    native_on: bool,
+    /// Fast mode of the native generator: not bit identical, see `native::fastops`.
+    native_fast: bool,
 }
 
 impl Machine {
@@ -89,6 +109,9 @@ impl Machine {
             tmp: [0; 8],
             gen: Program::default(),
             main: Program::default(),
+            native_fit: false,
+            native_on: false,
+            native_fast: false,
         }
     }
 
@@ -119,6 +142,24 @@ impl Machine {
         self.wr(a, v.to_bits());
     }
 
+    /// Writes the float words `v` from `a` on (one range check; words outside the window are
+    /// dropped one by one as with [`Self::wr`]).
+    pub(super) fn wr_f_run(&mut self, a: u32, v: &[f32]) {
+        let at = a.wrapping_sub(DM_BASE) as usize;
+        match self.mem.get_mut(at..at.wrapping_add(v.len())) {
+            Some(dst) => {
+                for (d, s) in dst.iter_mut().zip(v) {
+                    *d = s.to_bits();
+                }
+            }
+            None => {
+                for (k, &s) in v.iter().enumerate() {
+                    self.wr_f(a.wrapping_add(k as u32), s);
+                }
+            }
+        }
+    }
+
     /// Runs decoded rows (instructions and loops) on the reference executor.
     #[cfg(test)]
     pub(super) fn run(&mut self, rows: &[Row]) {
@@ -145,7 +186,7 @@ impl Machine {
                     };
                     continue;
                 }
-                self.exec(body, row[2] != 0, pd);
+                self.exec(body, row[2], pd);
             } else {
                 for _ in 0..row[1] {
                     self.run_with(body, start + p + 1, pd);
@@ -160,6 +201,22 @@ impl Machine {
     pub(super) fn set_programs(&mut self, gen: Option<&[Row]>, main: &[Row]) {
         self.gen = gen.map(compile::compile).unwrap_or_default();
         self.main = compile::compile(main);
+        self.native_fit = gen.is_some_and(|g| native::fits(g, main));
+        self.native_on = false;
+    }
+
+    /// Switches the Bass generator and processor to the native equations when the rows are the
+    /// ones they were derived from; returns whether they are on.
+    pub(super) fn enable_native(&mut self) -> bool {
+        self.native_on = self.native_fit;
+        self.native_on
+    }
+
+    /// Fast generator mode (f64 oscillator bank, within one stored ulp of the exact one); needs
+    /// the native equations. Opt-in; the flag that reaches it from the options is a follow-up.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn set_native_fast(&mut self, on: bool) {
+        self.native_fast = on && self.native_on;
     }
 
     /// One call of the processor with the `preset`.
@@ -180,6 +237,11 @@ impl Machine {
     /// One generator + processor call (two frames) on the compiled programs; returns the two
     /// output samples. Needs [`Self::set_programs`] with both routines.
     pub(super) fn step(&mut self) -> [f32; 2] {
+        if self.native_on && native::ready(self) {
+            native::gen(self);
+            native::proc(self);
+            return [self.rd_f(OUT_BASE), self.rd_f(OUT_BASE + 2)];
+        }
         let gen = std::mem::take(&mut self.gen);
         self.call_compiled(&gen, GEN_PRESET);
         self.gen = gen;
@@ -312,6 +374,45 @@ mod tests {
             seen += 1;
         }
         assert_eq!(seen, 48);
+    }
+
+    /// Machine in the state of the oracle B3 chord `60 64 67` (Bass image + B3 key-down delta,
+    /// B3 processor `0x121E2B`).
+    fn b3_chord_machine(image: &BassImage) -> Machine {
+        let mut m = Machine::new();
+        m.load_image(&image.csv);
+        m.load_image(B3_INSTALL_DELTA);
+        m.load_image(include_str!(
+            "../../../../../docs/research/data/b3-fw-chord-delta.csv"
+        ));
+        m.set_programs(Some(&image.gen), &image.b3);
+        m
+    }
+
+    #[test]
+    fn b3_processor_is_bit_exact_against_the_oracle_golden() {
+        // Needs the user's OS update file (`NS4_WAVE_TABLES`); skipped with a note without it.
+        let Some(image) = real_image() else { return };
+        // `b3-fw-chord-golden.csv`: output words of 48 calls of `sharc-chain` (generator
+        // `0x121BBE` + B3 processor `0x121E2B`, boot + model 0 install + key-down 60 64 67,
+        // drawbars 888000000). VERIFIED: every word equal (research s21).
+        let golden = include_str!("../../../../../docs/research/data/b3-fw-chord-golden.csv");
+        let mut m = b3_chord_machine(&image);
+        let mut seen = 0;
+        let mut loud = 0;
+        for line in golden.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&str> = line.split(',').collect();
+            let want = [
+                u32::from_str_radix(f[1], 16).unwrap(),
+                u32::from_str_radix(f[2], 16).unwrap(),
+            ];
+            let got = m.step();
+            assert_eq!([got[0].to_bits(), got[1].to_bits()], want, "call {}", f[0]);
+            loud += usize::from(got[0].abs() > 1e-6);
+            seen += 1;
+        }
+        assert_eq!(seen, 48);
+        assert!(loud > 40, "the golden is a sounding chord, not silence");
     }
 
     #[test]

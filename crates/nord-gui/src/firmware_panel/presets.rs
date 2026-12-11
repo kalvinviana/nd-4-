@@ -35,9 +35,12 @@ pub fn copy_engine(dst: &mut FirmwareOptions, src: &FirmwareOptions, engine: Eng
     match engine {
         Engine::Organ => {
             dst.tone_source = src.tone_source;
+            dst.legacy_vox = src.legacy_vox;
             dst.b3_tail = src.b3_tail;
             dst.farfisa_processor = src.farfisa_processor;
             dst.b3_bass_processor = src.b3_bass_processor;
+            dst.b3_bass_exact = src.b3_bass_exact;
+            dst.b3_processor = src.b3_processor;
             dst.rotary_drive = src.rotary_drive;
             dst.organ_level = src.organ_level;
             dst.leslie_firmware = src.leslie_firmware;
@@ -50,6 +53,9 @@ pub fn copy_engine(dst: &mut FirmwareOptions, src: &FirmwareOptions, engine: Eng
             dst.piano_bus_scale = src.piano_bus_scale;
             dst.piano_touch = src.piano_touch;
             dst.piano_pedal_voices = src.piano_pedal_voices;
+            dst.piano_soft_pedal = src.piano_soft_pedal;
+            dst.pedal_cc64 = src.pedal_cc64;
+            dst.piano_pedal_restrike = src.piano_pedal_restrike;
             dst.piano_slew = src.piano_slew;
             dst.piano_chain_scale = src.piano_chain_scale;
             dst.piano_layer_law = src.piano_layer_law;
@@ -113,6 +119,15 @@ mod tests {
         assert!(!c.synth_velocity_fw && !c.piano_touch);
         // D262: the pedal-down firmware voice list is a default flip too (issue #679).
         assert!(!c.piano_pedal_voices && firmware().piano_pedal_voices);
+        // D281: the verified piano layer level law is a default flip too.
+        assert!(!c.piano_layer_law && firmware().piano_layer_law);
+        // D279: the CC64 law and the soft pedal law are default flips too.
+        assert!(!c.pedal_cc64 && !c.piano_soft_pedal);
+        assert!(firmware().pedal_cc64 && firmware().piano_soft_pedal);
+        // D282: the pedal re-strike hold is a default flip too.
+        assert!(!c.piano_pedal_restrike && firmware().piano_pedal_restrike);
+        // D292: the Vox firmware source is a default flip too (`legacy_vox` is the opt-out).
+        assert!(c.legacy_vox && !firmware().legacy_vox);
         assert!(!c.arp_firmware && !c.arp_firmware_gate && !c.firmware_morph);
         // D223: the firmware resonance position is a default flip too.
         assert!(!c.synth_fw_resonance && firmware().synth_fw_resonance);

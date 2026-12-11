@@ -115,11 +115,37 @@ pub fn apply_farfisa_processor(engine: &mut Stage4Engine, on: Option<bool>) {
     }
 }
 
+/// Switches the firmware percussion dry gain of both organ layers (`None` leaves the engine alone).
+pub fn apply_b3_percussion_gain(engine: &mut Stage4Engine, on: Option<bool>) {
+    if let Some(on) = on {
+        engine.organ_a.set_percussion_fw_gain(on);
+        engine.organ_b.set_percussion_fw_gain(on);
+    }
+}
+
 /// Switches the B3 Bass processor stage of both organ layers (`None` leaves the engine untouched).
 pub fn apply_b3_bass_processor(engine: &mut Stage4Engine, on: Option<bool>) {
     if let Some(on) = on {
         engine.organ_a.set_b3_bass_processor(on);
         engine.organ_b.set_b3_bass_processor(on);
+    }
+}
+
+/// Chooses the exact Bass routines (`Some(true)`) or the fast default (`Some(false)`); `None`
+/// leaves the engine untouched.
+pub fn apply_b3_bass_exact(engine: &mut Stage4Engine, exact: Option<bool>) {
+    if let Some(exact) = exact {
+        engine.organ_a.set_b3_bass_exact(exact);
+        engine.organ_b.set_b3_bass_exact(exact);
+    }
+}
+
+/// Switches the B3 firmware processor stage of both organ layers (`None` leaves the engine
+/// untouched).
+pub fn apply_b3_processor(engine: &mut Stage4Engine, on: Option<bool>) {
+    if let Some(on) = on {
+        engine.organ_a.set_b3_processor(on);
+        engine.organ_b.set_b3_processor(on);
     }
 }
 
@@ -303,6 +329,16 @@ pub struct FirmwareOptions {
     /// window words and measured line gain of the processor `0x122296`); needs `--tone-source
     /// b3wheels` on a B3 Bass layer.
     pub b3_bass_processor: Option<bool>,
+    /// `--b3-bass-exact on|off` (`None` = off): the bit identical native Bass routines instead of
+    /// the default fast f64 ones (about 1e-5 relative RMS apart, D299); only with the stage on.
+    pub b3_bass_exact: Option<bool>,
+    /// `--b3-percussion-gain on|off` (`None` = off): the firmware percussion dry gain 0.7 (`DM
+    /// 0xB44C0`, D289) instead of the legacy Normal-only 0.708 dip.
+    pub b3_percussion_gain: Option<bool>,
+    /// `--b3-processor on|off` (`None` = off): the B3 key stage on the firmware processor
+    /// `0x121E2B` (generator `0x121BBE`, key tables per footage); needs `--tone-source b3wheels`
+    /// on a B3 layer. It replaces the B3 tail like `--b3-bass-processor` does for Bass.
+    pub b3_processor: Option<bool>,
     /// The `FirmwareFx` ports of every FX chain (engine default: only `amp`). `--firmware-fx` sets
     /// every port, `--firmware-reverb` the `reverb` port (Spring and, types 2..11, the multi-tap
     /// routines), `--firmware-fx-ports a,b` the listed ones; `amp` is overridden by `amp_path`.
@@ -326,17 +362,33 @@ pub struct FirmwareOptions {
     /// firmware voice list, VERIFIED by the ARM run; on by default since D262, issue #679;
     /// `--legacy-piano-pedal-voices` and `--legacy-all` play the damper-stroke path).
     pub piano_pedal_voices: bool,
-    /// `--firmware-piano-pedal-restrike`: `PianoLayer::firmware_pedal_restrike` (a note struck
-    /// again under the pedal leaves the held earlier instance ringing and the pedal lift plays one
-    /// key-up per note; hold word VERIFIED by the ARM run, key-up count ASSUMED; opt-in, D263).
+    /// `--legacy-pedal-cc64`: `Stage4Engine::firmware_cc64`. On by default since D279 (owner
+    /// approved): CC64 acts only on the exact values 0 (up), 64 (half) and 127 (full), VERIFIED by
+    /// the ARM run; `--legacy-pedal-cc64` and `--legacy-all` take CC64 as a continuous depth.
+    pub pedal_cc64: bool,
+    /// `--legacy-piano-soft-pedal`: `PianoLayer::firmware_soft_pedal`. On by default since D279:
+    /// the soft pedal strikes the velocity 15 lower with a measured level residual, VERIFIED by
+    /// the ARM run; `--legacy-piano-soft-pedal` and `--legacy-all` keep the flat 0.76 scale.
+    pub piano_soft_pedal: bool,
+    /// `--firmware-piano-pedal-restrike` / `--legacy-piano-pedal-restrike`:
+    /// `PianoLayer::firmware_pedal_restrike` (a note struck again under the pedal leaves the held
+    /// earlier instance ringing and the pedal lift plays one key-up per note; hold word, release
+    /// of both pairs at the lift and the single key-up start VERIFIED by the ARM run; on by
+    /// default since D282, `--legacy-piano-pedal-restrike` and `--legacy-all` damp the old one).
     pub piano_pedal_restrike: bool,
+    /// `--legacy-vox`: `OrganLayer::legacy_vox`, the opt-out of the D292 default that renders the
+    /// Vox model with the firmware note bank (tone word, `0x12272D` / `0x1229B3`) at the firmware
+    /// level law (`K = 1.7`, EMPIRICAL). `--legacy-all` sets it, `--firmware-all` clears it.
+    pub legacy_vox: bool,
     /// `--firmware-piano-timbre`: `PianoLayer::firmware_timbre_gain` (the Soft / Mid / Bright timbre as
     /// the per-note gain of the firmware ROM tables, VERIFIED by the ARM run; opt-in, D22).
     pub piano_timbre_gain: bool,
     /// `--firmware-piano-chain`: `PianoLayer::receiver_chain_scale` (verified FX path 0.7464 per
     /// `y / 8192`; opt-in, engine unit = DAC fraction ASSUMED).
     pub piano_chain_scale: bool,
-    /// `--firmware-piano-layer-law`: the piano layer fader follows `(v / 127)^2` (opt-in).
+    /// `--firmware-piano-layer-law` / `--legacy-piano-layer-law`: the piano layer fader follows
+    /// `(v / 127)^2` (VERIFIED end to end on the ARM sender, default since D281; the legacy flag
+    /// and `--legacy-all` restore the linear fader).
     pub piano_layer_law: bool,
     /// `--fx-defaults firmware`: every FX chain starts from the ARM `Edt_*` default words
     /// (`LayerFxChain::apply_firmware_defaults`, D101; opt-in, no hardware init-patch clip).
@@ -482,6 +534,9 @@ impl Default for FirmwareOptions {
             b3_tail: None,
             farfisa_processor: None,
             b3_bass_processor: None,
+            b3_bass_exact: None,
+            b3_percussion_gain: None,
+            b3_processor: None,
             fx: FirmwareFx::DEFAULT,
             piano_firmware_level: true,
             piano_bus_scale: false,
@@ -489,10 +544,13 @@ impl Default for FirmwareOptions {
             piano_slew: false,
             piano_key_up: false,
             piano_pedal_voices: true,
-            piano_pedal_restrike: false,
+            pedal_cc64: true,
+            piano_soft_pedal: true,
+            piano_pedal_restrike: true,
+            legacy_vox: false,
             piano_timbre_gain: false,
             piano_chain_scale: false,
-            piano_layer_law: false,
+            piano_layer_law: true,
             fx_defaults: false,
             fx_rate_match: true,
             fx_idle_skip: false,
@@ -560,7 +618,11 @@ impl FirmwareOptions {
             piano_firmware_level: false,
             piano_touch: false,
             piano_pedal_voices: false,
+            pedal_cc64: false,
+            piano_soft_pedal: false,
             piano_pedal_restrike: false,
+            legacy_vox: true,
+            piano_layer_law: false,
             fx_rate_match: false,
             synth_layer_law: false,
             measured_tick: false,
@@ -585,6 +647,9 @@ impl FirmwareOptions {
             b3_tail: None,
             farfisa_processor: None,
             b3_bass_processor: None,
+            b3_bass_exact: None,
+            b3_percussion_gain: None,
+            b3_processor: None,
             fx: FirmwareFx::ALL,
             piano_firmware_level: true,
             piano_bus_scale: false,
@@ -592,10 +657,13 @@ impl FirmwareOptions {
             piano_slew: false,
             piano_key_up: false,
             piano_pedal_voices: true,
-            piano_pedal_restrike: false,
+            pedal_cc64: true,
+            piano_soft_pedal: true,
+            piano_pedal_restrike: true,
+            legacy_vox: false,
             piano_timbre_gain: false,
             piano_chain_scale: false,
-            piano_layer_law: false,
+            piano_layer_law: true,
             fx_defaults: false,
             fx_rate_match: true,
             fx_idle_skip: false,
@@ -676,11 +744,23 @@ impl FirmwareOptions {
                 crate::organ::farfisa_firmware_status()?;
             }
         }
+        if let Some(v) = value("--b3-percussion-gain") {
+            o.b3_percussion_gain = Some(parse_on_off("--b3-percussion-gain", v)?);
+        }
         if let Some(v) = value("--b3-bass-processor") {
             o.b3_bass_processor = Some(parse_on_off("--b3-bass-processor", v)?);
             if o.b3_bass_processor == Some(true) {
                 // a named but unusable OS update file is an error, as for the WAVE tables; an unset
                 // variable is not (the stage is not built and the layer plays the stage-off model)
+                crate::organ::b3_bass_firmware_status()?;
+            }
+        }
+        if let Some(v) = value("--b3-bass-exact") {
+            o.b3_bass_exact = Some(parse_on_off("--b3-bass-exact", v)?);
+        }
+        if let Some(v) = value("--b3-processor") {
+            o.b3_processor = Some(parse_on_off("--b3-processor", v)?);
+            if o.b3_processor == Some(true) {
                 crate::organ::b3_bass_firmware_status()?;
             }
         }
@@ -718,10 +798,25 @@ impl FirmwareOptions {
         if has("--legacy-piano-pedal-voices") {
             o.piano_pedal_voices = false;
         }
+        o.pedal_cc64 |= has("--firmware-pedal-cc64");
+        if has("--legacy-pedal-cc64") {
+            o.pedal_cc64 = false;
+        }
+        o.piano_soft_pedal |= has("--firmware-piano-soft-pedal");
+        if has("--legacy-piano-soft-pedal") {
+            o.piano_soft_pedal = false;
+        }
         o.piano_pedal_restrike |= has("--firmware-piano-pedal-restrike");
+        if has("--legacy-piano-pedal-restrike") {
+            o.piano_pedal_restrike = false;
+        }
+        o.legacy_vox |= has("--legacy-vox");
         o.piano_timbre_gain |= has("--firmware-piano-timbre");
         o.piano_chain_scale |= has("--firmware-piano-chain");
         o.piano_layer_law |= has("--firmware-piano-layer-law");
+        if has("--legacy-piano-layer-law") {
+            o.piano_layer_law = false;
+        }
         o.fx_defaults |= has("--fx-defaults-firmware");
         o.fx_rate_match |= has("--fx-rate-match");
         if has("--legacy-fx-rate") {
@@ -942,8 +1037,13 @@ impl FirmwareOptions {
         engine.piano_b.firmware_key_up = self.piano_key_up;
         engine.piano_a.firmware_pedal_voices = self.piano_pedal_voices;
         engine.piano_b.firmware_pedal_voices = self.piano_pedal_voices;
+        engine.piano_a.firmware_soft_pedal = self.piano_soft_pedal;
+        engine.piano_b.firmware_soft_pedal = self.piano_soft_pedal;
+        engine.firmware_cc64 = self.pedal_cc64;
         engine.piano_a.firmware_pedal_restrike = self.piano_pedal_restrike;
         engine.piano_b.firmware_pedal_restrike = self.piano_pedal_restrike;
+        engine.organ_a.legacy_vox = self.legacy_vox;
+        engine.organ_b.legacy_vox = self.legacy_vox;
         engine.piano_a.firmware_timbre_gain = self.piano_timbre_gain;
         engine.piano_b.firmware_timbre_gain = self.piano_timbre_gain;
         engine.piano_a.receiver_chain_scale = self.piano_chain_scale;
@@ -968,7 +1068,10 @@ impl FirmwareOptions {
         crate::render_opts_fx_rate::apply_fx_idle_skip(engine, self.fx_idle_skip);
         apply_b3_tail(engine, self.b3_tail);
         apply_farfisa_processor(engine, self.farfisa_processor);
+        apply_b3_bass_exact(engine, self.b3_bass_exact);
         apply_b3_bass_processor(engine, self.b3_bass_processor);
+        apply_b3_percussion_gain(engine, self.b3_percussion_gain);
+        apply_b3_processor(engine, self.b3_processor);
         apply_leslie_firmware_ring(
             engine,
             self.leslie_firmware,
@@ -1033,8 +1136,13 @@ impl FirmwareOptions {
         engine.piano_b.firmware_key_up = self.piano_key_up;
         engine.piano_a.firmware_pedal_voices = self.piano_pedal_voices;
         engine.piano_b.firmware_pedal_voices = self.piano_pedal_voices;
+        engine.piano_a.firmware_soft_pedal = self.piano_soft_pedal;
+        engine.piano_b.firmware_soft_pedal = self.piano_soft_pedal;
+        engine.firmware_cc64 = self.pedal_cc64;
         engine.piano_a.firmware_pedal_restrike = self.piano_pedal_restrike;
         engine.piano_b.firmware_pedal_restrike = self.piano_pedal_restrike;
+        engine.organ_a.legacy_vox = self.legacy_vox;
+        engine.organ_b.legacy_vox = self.legacy_vox;
         engine.piano_a.firmware_timbre_gain = self.piano_timbre_gain;
         engine.piano_b.firmware_timbre_gain = self.piano_timbre_gain;
         engine.piano_a.receiver_chain_scale = self.piano_chain_scale;
@@ -1060,11 +1168,17 @@ impl FirmwareOptions {
         self.set_rotary(engine);
         let bass = self.b3_bass_processor == Some(true);
         // without an OS update file the stage is not built and nothing replaces the tail (D128)
-        let bass_stage = bass && matches!(crate::organ::b3_bass_firmware_status(), Ok(true));
-        apply_b3_tail(engine, Some(!bass_stage && self.b3_tail.unwrap_or(true)));
+        let b3 = self.b3_processor == Some(true);
+        // the status reads the update file: ask only when a stage is switched on (audio thread)
+        let stage = (bass || b3) && matches!(crate::organ::b3_bass_firmware_status(), Ok(true));
+        apply_b3_tail(engine, Some(!stage && self.b3_tail.unwrap_or(true)));
+        apply_b3_bass_exact(engine, self.b3_bass_exact);
         for organ in [&mut engine.organ_a, &mut engine.organ_b] {
             if organ.b3_bass_processor_on() != bass {
                 organ.set_b3_bass_processor(bass);
+            }
+            if organ.b3_processor_on() != b3 {
+                organ.set_b3_processor(b3);
             }
         }
         self.set_measured_laws(engine);
@@ -1233,10 +1347,28 @@ impl FirmwareOptions {
                 }
             ));
         }
+        if let Some(b) = self.b3_percussion_gain {
+            parts.push(format!(
+                "b3-percussion-gain={}",
+                if b { "on" } else { "off" }
+            ));
+        }
         if let Some(b) = self.b3_bass_processor {
             let fallback = b && !matches!(crate::organ::b3_bass_firmware_status(), Ok(true));
             parts.push(format!(
                 "b3-bass-processor={}{}",
+                if b { "on" } else { "off" },
+                if fallback {
+                    " (no OS update file: stage off)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if let Some(b) = self.b3_processor {
+            let fallback = b && !matches!(crate::organ::b3_bass_firmware_status(), Ok(true));
+            parts.push(format!(
+                "b3-processor={}{}",
                 if b { "on" } else { "off" },
                 if fallback {
                     " (no OS update file: stage off)"
@@ -1301,8 +1433,17 @@ impl FirmwareOptions {
         if !self.piano_pedal_voices {
             parts.push("legacy-piano-pedal-voices".into());
         }
-        if self.piano_pedal_restrike {
-            parts.push("piano-pedal-restrike".into());
+        if !self.pedal_cc64 {
+            parts.push("legacy-pedal-cc64".into());
+        }
+        if !self.piano_soft_pedal {
+            parts.push("legacy-piano-soft-pedal".into());
+        }
+        if !self.piano_pedal_restrike {
+            parts.push("legacy-piano-pedal-restrike".into());
+        }
+        if self.legacy_vox {
+            parts.push("legacy-vox".into());
         }
         if self.piano_timbre_gain {
             parts.push("piano-timbre".into());
@@ -1310,8 +1451,8 @@ impl FirmwareOptions {
         if self.piano_chain_scale {
             parts.push("piano-chain".into());
         }
-        if self.piano_layer_law {
-            parts.push("piano-layer-law".into());
+        if !self.piano_layer_law {
+            parts.push("legacy-piano-layer-law".into());
         }
         if self.fx_defaults {
             parts.push("fx-defaults".into());
@@ -1553,22 +1694,62 @@ mod tests {
         ]))
         .unwrap();
         assert!(!wins.piano_pedal_voices, "the legacy flag wins");
+        // D279 (owner approved): the pedal laws of the firmware are the defaults
+        assert!(o.pedal_cc64 && o.piano_soft_pedal && !o.summary().contains("legacy-pedal"));
+        let mut e1 = Stage4Engine::new(48_000.0);
+        o.apply_to(&mut e1);
+        assert!(e1.firmware_cc64 && e1.piano_a.firmware_soft_pedal);
+        assert!(FirmwareOptions::firmware_all().pedal_cc64);
+        assert!(!FirmwareOptions::legacy_all().pedal_cc64);
+        assert!(!FirmwareOptions::legacy_all().piano_soft_pedal);
+        let l = FirmwareOptions::from_args(&args(&[
+            "--legacy-pedal-cc64",
+            "--legacy-piano-soft-pedal",
+        ]))
+        .unwrap();
+        assert!(!l.pedal_cc64 && !l.piano_soft_pedal);
+        assert!(l.summary().contains("legacy-pedal-cc64"));
+        assert!(l.summary().contains("legacy-piano-soft-pedal"));
+        let mut e2 = Stage4Engine::new(48_000.0);
+        l.apply_to(&mut e2);
         assert!(
-            !o.piano_pedal_restrike,
-            "the pedal re-strike hold is opt-in (D263)"
+            !e2.firmware_cc64 && !e2.piano_a.firmware_soft_pedal && !e2.piano_b.firmware_soft_pedal
+        );
+        let back = FirmwareOptions::from_args(&args(&[
+            "--legacy-pedal-cc64",
+            "--firmware-pedal-cc64",
+            "--legacy-piano-soft-pedal",
+            "--firmware-piano-soft-pedal",
+        ]))
+        .unwrap();
+        assert!(
+            !back.pedal_cc64 && !back.piano_soft_pedal,
+            "the legacy flags win over the firmware flags"
         );
         assert!(
-            !e.piano_a.firmware_pedal_restrike
-                && !FirmwareOptions::firmware_all().piano_pedal_restrike
+            o.piano_pedal_restrike && !o.summary().contains("legacy-piano-pedal-restrike"),
+            "the pedal re-strike hold is the default since D282"
+        );
+        assert!(
+            e.piano_a.firmware_pedal_restrike
+                && FirmwareOptions::firmware_all().piano_pedal_restrike
+                && !FirmwareOptions::legacy_all().piano_pedal_restrike
         );
         let restrike =
-            FirmwareOptions::from_args(&args(&["--firmware-piano-pedal-restrike"])).unwrap();
+            FirmwareOptions::from_args(&args(&["--legacy-piano-pedal-restrike"])).unwrap();
         assert!(
-            restrike.piano_pedal_restrike && restrike.summary().contains("piano-pedal-restrike")
+            !restrike.piano_pedal_restrike
+                && restrike.summary().contains("legacy-piano-pedal-restrike")
         );
+        let wins = FirmwareOptions::from_args(&args(&[
+            "--firmware-piano-pedal-restrike",
+            "--legacy-piano-pedal-restrike",
+        ]))
+        .unwrap();
+        assert!(!wins.piano_pedal_restrike, "the legacy flag wins");
         let mut e = Stage4Engine::new(48_000.0);
         restrike.apply_to(&mut e);
-        assert!(e.piano_a.firmware_pedal_restrike && e.piano_b.firmware_pedal_restrike);
+        assert!(!e.piano_a.firmware_pedal_restrike && !e.piano_b.firmware_pedal_restrike);
         assert!(!o.piano_timbre_gain, "the firmware timbre gain is opt-in");
         let timbre = FirmwareOptions::from_args(&args(&["--firmware-piano-timbre"])).unwrap();
         assert!(timbre.piano_timbre_gain && timbre.summary().contains("piano-timbre"));
@@ -1583,9 +1764,20 @@ mod tests {
         assert!(e.piano_a.receiver_chain_scale && e.piano_b.receiver_chain_scale);
         FirmwareOptions::default().apply_exact(&mut e);
         assert!(!e.piano_a.receiver_chain_scale);
-        assert!(!o.piano_layer_law, "the layer law is opt-in");
-        let law = FirmwareOptions::from_args(&args(&["--firmware-piano-layer-law"])).unwrap();
-        assert!(law.piano_layer_law && law.summary().contains("piano-layer-law"));
+        assert!(
+            o.piano_layer_law,
+            "the verified layer law is the default (D281)"
+        );
+        assert!(!FirmwareOptions::legacy_all().piano_layer_law);
+        assert!(FirmwareOptions::firmware_all().piano_layer_law);
+        let legacy = FirmwareOptions::from_args(&args(&["--legacy-piano-layer-law"])).unwrap();
+        assert!(!legacy.piano_layer_law && legacy.summary().contains("legacy-piano-layer-law"));
+        let both = ["--firmware-piano-layer-law", "--legacy-piano-layer-law"];
+        let wins = FirmwareOptions::from_args(&args(&both)).unwrap();
+        assert!(!wins.piano_layer_law, "the legacy flag wins");
+        assert!(!FirmwareOptions::default()
+            .summary()
+            .contains("piano-layer-law"));
         assert!(
             o.synth_layer_law,
             "the verified synth layer law is the default"
@@ -1683,6 +1875,9 @@ mod tests {
             "legacy-synth-velocity",
             "legacy-piano-touch",
             "legacy-piano-pedal-voices",
+            "legacy-piano-layer-law",
+            "legacy-pedal-cc64",
+            "legacy-piano-soft-pedal",
             "legacy-morph",
             "legacy-arp",
         ] {
@@ -2096,6 +2291,9 @@ mod tests {
             b3_tail: Some(false),
             farfisa_processor: None,
             b3_bass_processor: None,
+            b3_bass_exact: None,
+            b3_percussion_gain: None,
+            b3_processor: None,
             ..FirmwareOptions::firmware_all()
         };
         on.apply_exact(&mut e);
@@ -2228,6 +2426,9 @@ mod tests {
             b3_tail: Some(false),
             farfisa_processor: None,
             b3_bass_processor: None,
+            b3_bass_exact: None,
+            b3_percussion_gain: None,
+            b3_processor: None,
             ..Default::default()
         };
         let mut e = Stage4Engine::new(48_000.0);
@@ -2261,6 +2462,40 @@ mod tests {
         assert!(FirmwareOptions::legacy_all()
             .summary()
             .contains("legacy-piano"));
+    }
+
+    #[test]
+    fn b3_percussion_gain_switch_parses_applies_and_describes() {
+        let o = FirmwareOptions::from_args(&args(&["--b3-percussion-gain", "on"])).unwrap();
+        assert_eq!(o.b3_percussion_gain, Some(true));
+        assert!(o.summary().contains("b3-percussion-gain=on"));
+        let mut e = Stage4Engine::new(48_000.0);
+        assert!(!e.organ_a.percussion_fw_gain_on());
+        apply_b3_percussion_gain(&mut e, o.b3_percussion_gain);
+        assert!(e.organ_a.percussion_fw_gain_on() && e.organ_b.percussion_fw_gain_on());
+        apply_b3_percussion_gain(&mut e, None);
+        assert!(
+            e.organ_a.percussion_fw_gain_on(),
+            "None leaves the engine untouched"
+        );
+        apply_b3_percussion_gain(&mut e, Some(false));
+        assert!(!e.organ_a.percussion_fw_gain_on() && !e.organ_b.percussion_fw_gain_on());
+        assert!(FirmwareOptions::from_args(&args(&["--b3-percussion-gain", "maybe"])).is_err());
+    }
+
+    #[test]
+    fn b3_processor_switch_parses_applies_and_describes() {
+        let o = FirmwareOptions::from_args(&args(&["--b3-processor", "on"])).unwrap();
+        assert_eq!(o.b3_processor, Some(true));
+        assert!(o.summary().contains("b3-processor=on"));
+        let mut e = Stage4Engine::new(48_000.0);
+        apply_b3_processor(&mut e, Some(true));
+        assert!(e.organ_a.b3_processor_on() && e.organ_b.b3_processor_on());
+        apply_b3_processor(&mut e, None);
+        assert!(e.organ_a.b3_processor_on(), "None leaves it untouched");
+        apply_b3_processor(&mut e, Some(false));
+        assert!(!e.organ_a.b3_processor_on() && !e.organ_b.b3_processor_on());
+        assert!(FirmwareOptions::from_args(&args(&["--b3-processor", "maybe"])).is_err());
     }
 
     #[test]
@@ -2399,6 +2634,21 @@ mod tests {
         assert_eq!(e.organ_b.tonewheel_source, ToneWheelSource::Vox);
         assert_eq!(e.synth_b.filter_engine, FilterEngine::Firmware);
         assert_eq!(e.fx_chains[6].firmware_fx, FirmwareFx::ALL);
+    }
+
+    #[test]
+    fn legacy_vox_is_the_opt_out_of_the_vox_firmware_default() {
+        let d = FirmwareOptions::default();
+        assert!(!d.legacy_vox && !FirmwareOptions::firmware_all().legacy_vox);
+        assert!(FirmwareOptions::legacy_all().legacy_vox);
+        let o = FirmwareOptions::from_args(&args(&["--legacy-vox"])).unwrap();
+        assert!(o.legacy_vox && o.summary().contains("legacy-vox"));
+        assert!(!d.summary().contains("legacy-vox"));
+        let mut e = Stage4Engine::new(48_000.0);
+        o.apply_to(&mut e);
+        assert!(e.organ_a.legacy_vox && e.organ_b.legacy_vox);
+        d.apply_to(&mut e);
+        assert!(!e.organ_a.legacy_vox && !e.organ_b.legacy_vox);
     }
 }
 
